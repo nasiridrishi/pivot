@@ -1,0 +1,21 @@
+[package]
+name = "tether"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+andeth-proto.workspace = true
+andeth-rndis.workspace = true
+andeth-usb.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+libc.workspace = true
+nusb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+signal-hook.workspace = true
+tetherd.workspace = true
+tracing-subscriber.workspace = true

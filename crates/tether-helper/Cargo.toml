@@ -1,0 +1,10 @@
+[package]
+name = "tether-helper"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+andeth-proto.workspace = true
+libc.workspace = true
