@@ -263,14 +263,12 @@ enum Advice {
         guard link.alive else { return "Not answering" }
         guard let typical = link.medianUs, let slow = link.slowUs else { return "Measuring" }
         let lost = link.lost > 0 ? ", \(link.lost) of \(link.samples) lost" : ""
-        return "\(ms(typical))–\(ms(slow)) ms to \(target)\(lost)"
+        return "\(ms(typical))–\(ms(slow)) ms\(lost)"
     }
-
-    static let target = "your VMs"
 
     static func problem(_ error: String) -> String {
         error.contains("older")
-            ? "Run tether install again to switch between Ethernet and Wi-Fi."
+            ? "Run pivot install again to switch between Ethernet and Wi-Fi."
             : "macOS didn’t accept the switch. Diagnostics in Settings has the reason."
     }
 

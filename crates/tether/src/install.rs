@@ -22,6 +22,9 @@ const SYSTEM_CHANGES: [&str; 5] = [
     "/Library/Logs/andeth/helper.log",
 ];
 const APP: &str = "Pivot.app";
+const COMMAND: &str = "pivot";
+/// What the command was called before, which an older install left behind.
+const FORMER_COMMAND: &str = "tether";
 /// What the app was called before, which an older install may still have.
 const FORMER_APP: &str = "andeth.app";
 const APP_IDENTIFIER: &str = "local.andeth.menubar";
@@ -61,14 +64,14 @@ impl Paths {
             log: log_directory.join("tetherd.log"),
             log_directory,
             app: home.join("Applications").join(APP),
-            link: home.join(".local/bin/tether"),
+            link: home.join(".local/bin").join(COMMAND),
         })
     }
 
     fn files(&self) -> [PathBuf; 4] {
         [
             self.plist.clone(),
-            self.bin.join("tether"),
+            self.bin.join(COMMAND),
             self.bin.join("tetherd"),
             self.log.clone(),
         ]
@@ -76,8 +79,16 @@ impl Paths {
 
     /// Whether the link is absent or one that `install` made.
     fn link_is_free(&self) -> bool {
-        match fs::read_link(&self.link) {
-            Ok(target) => target == self.bin.join("tether"),
+        self.is_free(&self.link, COMMAND)
+    }
+
+    fn former_link(&self) -> PathBuf {
+        self.link.with_file_name(FORMER_COMMAND)
+    }
+
+    fn is_free(&self, link: &Path, command: &str) -> bool {
+        match fs::read_link(link) {
+            Ok(target) => target == self.bin.join(command),
             Err(e) => e.kind() == io::ErrorKind::NotFound,
         }
     }
@@ -105,7 +116,7 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
         "--allow-uid".into(),
         uid.to_string().into(),
     ];
-    println!("As you, `tether install` creates:");
+    println!("As you, `pivot install` creates:");
     for path in paths.everything() {
         println!("  {path}");
     }
@@ -141,11 +152,11 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
     }
     for path in paths.files().into_iter().chain([paths.app.clone()]) {
         if path.symlink_metadata().is_ok() {
-            bail!("{} exists; run `tether uninstall` first", path.display());
+            bail!("{} exists; run `pivot uninstall` first", path.display());
         }
     }
     if ctl::request(&ctl::default_path()?, &Request::Status)?.is_some() {
-        bail!("stop the running tether or tetherd first");
+        bail!("stop the running pivot or tetherd first");
     }
     if !Command::new(SUDO)
         .arg("--")
@@ -160,12 +171,9 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
         if let Err(e) = uninstall_user(uid, &paths) {
             eprintln!("undo failed: {e:#}");
         }
-        return Err(e.context("run `tether uninstall` to remove the system part"));
+        return Err(e.context("run `pivot uninstall` to remove the system part"));
     }
-    println!(
-        "installed; run {} status",
-        show(&[paths.bin.join("tether")])
-    );
+    println!("installed; run {} status", show(&[paths.bin.join(COMMAND)]));
     Ok(ExitCode::SUCCESS)
 }
 
@@ -174,7 +182,7 @@ pub fn uninstall(args: &Args) -> anyhow::Result<ExitCode> {
     let paths = Paths::new()?;
     let settings_file = settings::default_path()?;
     if args.dry_run {
-        println!("As you, `tether uninstall` stops {LABEL} and removes:");
+        println!("As you, `pivot uninstall` stops {LABEL} and removes:");
         for path in paths.everything() {
             println!("  {path}");
         }
@@ -210,7 +218,7 @@ fn install_user(uid: u32, here: &Path, paths: &Paths) -> anyhow::Result<()> {
     if let Some(agents) = paths.plist.parent() {
         fs::create_dir_all(agents)?;
     }
-    for name in ["tether", "tetherd"] {
+    for name in [COMMAND, "tetherd"] {
         write_new(&paths.bin.join(name), 0o755, &fs::read(here.join(name))?)?;
     }
     write_new(&paths.plist, 0o644, plist(paths).as_bytes())?;
@@ -225,7 +233,7 @@ fn install_user(uid: u32, here: &Path, paths: &Paths) -> anyhow::Result<()> {
         && paths.link.parent().is_some_and(Path::is_dir)
         && paths.link.symlink_metadata().is_err()
     {
-        symlink(paths.bin.join("tether"), &paths.link)?;
+        symlink(paths.bin.join(COMMAND), &paths.link)?;
         println!("created {}", paths.link.display());
     }
     copy_tree(&here.join(APP), &paths.app)?;
@@ -242,6 +250,11 @@ fn uninstall_user(uid: u32, paths: &Paths) -> anyhow::Result<()> {
             eprintln!("{e:#}");
         }
     }
+    let former = paths.former_link();
+    if paths.is_free(&former, FORMER_COMMAND) {
+        remove(&former, |p| fs::remove_file(p))?;
+    }
+    remove(&paths.bin.join(FORMER_COMMAND), |p| fs::remove_file(p))?;
     if paths.link_is_free() {
         remove(&paths.link, |p| fs::remove_file(p))?;
     }

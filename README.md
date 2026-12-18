@@ -29,15 +29,15 @@ scripts/test_app.sh
 ## Install
 
 ```
-target/release/tether install --dry-run
-target/release/tether install
+target/release/pivot install --dry-run
+target/release/pivot install
 ```
 
 `install` lists what it changes and asks for your password once, for the root helper. The menu
 bar app goes to `~/Applications`. To remove everything, settings and logs included:
 
 ```
-"$HOME/Library/Application Support/andeth/bin/tether" uninstall
+"$HOME/Library/Application Support/andeth/bin/pivot" uninstall
 ```
 
 ## Use
@@ -47,12 +47,12 @@ delay. Click a connection to switch to it, or Automatic to let Pivot keep choosi
 
 | Command | Purpose |
 |---|---|
-| `tether status` | What it is doing now |
-| `tether links` | Compare the connections |
-| `tether switch <interface\|best\|auto>` | Use one connection, let Pivot choose, or let macOS choose |
-| `tether route [automatic\|always\|never]` | When the Mac may use the phone |
-| `tether connect`, `tether disconnect` | Bring the phone's link up or down |
-| `tether diagnose` | Everything useful about a problem |
+| `pivot status` | What it is doing now |
+| `pivot links` | Compare the connections |
+| `pivot switch <interface\|best\|auto>` | Use one connection, let Pivot choose, or let macOS choose |
+| `pivot route [automatic\|always\|never]` | When the Mac may use the phone |
+| `pivot connect`, `pivot disconnect` | Bring the phone's link up or down |
+| `pivot diagnose` | Everything useful about a problem |
 
 ## More
 

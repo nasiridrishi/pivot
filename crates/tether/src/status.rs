@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use tetherd::ctl::{self, Request};
-use tetherd::monitor::{Report, TargetKind};
+use tetherd::monitor::Report;
 use tetherd::settings::Routing;
 use tetherd::supervisor::{State, Status};
 
@@ -148,12 +148,12 @@ pub fn links() -> anyhow::Result<ExitCode> {
 }
 
 fn describe_links(report: &Report, phone: Option<&str>) -> String {
-    let target = match report.target.kind {
-        TargetKind::Tailscale => "the far end of the Tailscale tunnel",
-        TargetKind::Chosen => "the address in the settings",
-        TargetKind::Internet => "a public resolver",
-    };
-    let mut text = format!("measured against {target}, {}\n", report.target.address);
+    let targets: Vec<String> = report
+        .targets
+        .iter()
+        .map(|t| format!("{} ({})", t.name, t.address))
+        .collect();
+    let mut text = format!("measured against {}\n", targets.join(", "));
     text += "link     state    typical   slow      jitter    lost\n";
     let ms = |us: Option<u32>| us.map_or("-".to_owned(), |us| format!("{} ms", us.div_ceil(1000)));
     for l in &report.links {
@@ -185,13 +185,13 @@ fn describe_links(report: &Report, phone: Option<&str>) -> String {
     match &report.recommendation {
         Some(r) if r.urgent => {
             text += &format!(
-                "the connection in use has stopped answering; `tether switch {}` moves to one that works\n",
+                "the connection in use has stopped answering; `pivot switch {}` moves to one that works\n",
                 r.interface
             );
         }
         Some(r) => {
             text += &format!(
-                "{0} has been steadier for a while; `tether switch {0}` moves to it\n",
+                "{0} has been steadier for a while; `pivot switch {0}` moves to it\n",
                 r.interface
             );
         }
@@ -202,7 +202,7 @@ fn describe_links(report: &Report, phone: Option<&str>) -> String {
 
 #[derive(clap::Args)]
 pub struct SwitchArgs {
-    /// An interface from `tether links`, `best` to let tetherd keep choosing the steadiest, or
+    /// An interface from `pivot links`, `best` to let tetherd keep choosing the steadiest, or
     /// `auto` to let macOS choose
     interface: String,
 }
@@ -233,7 +233,7 @@ pub fn switch(args: &SwitchArgs) -> anyhow::Result<ExitCode> {
     match error {
         Some(e) => bail!("not in effect: {e}"),
         None => {
-            println!("asked; `tether links` shows which connection is in use");
+            println!("asked; `pivot links` shows which connection is in use");
             Ok(ExitCode::SUCCESS)
         }
     }

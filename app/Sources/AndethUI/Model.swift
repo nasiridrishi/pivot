@@ -109,6 +109,18 @@ public final class Model {
         run(.setWatchLinks(on)) {}
     }
 
+    /// What the settings window's field holds until it is submitted.
+    var hostDraft = ""
+
+    func showHost() {
+        hostDraft = status?.settings.importantHost ?? ""
+    }
+
+    func saveHost() {
+        let host = hostDraft.trimmingCharacters(in: .whitespaces)
+        run(.setImportantHost(host.isEmpty ? nil : host)) { self.showHost() }
+    }
+
     func switchTo(_ interface: String) {
         change(to: interface, with: .switchTo(interface))
     }
@@ -169,7 +181,7 @@ public final class Model {
     func startDaemon() async {
         let result = await Command.run(
             URL(filePath: "/bin/launchctl"), ["kickstart", "gui/\(getuid())/\(Places.agent)"])
-        panelMessage = result == nil ? "Pivot is not installed. Run tether install in Terminal." : nil
+        panelMessage = result == nil ? "Pivot is not installed. Run pivot install in Terminal." : nil
         try? await Task.sleep(for: .seconds(1))
         await refresh()
     }
@@ -179,7 +191,7 @@ public final class Model {
     ) async {
         // Exits with failure when it has problems to report, so the text matters, not the code.
         guard
-            let text = await Command.run(Places.tether, ["diagnose", "--json"], anyStatus: true),
+            let text = await Command.run(Places.command, ["diagnose", "--json"], anyStatus: true),
             !text.isEmpty
         else {
             self[keyPath: place] = "Diagnostics could not be collected."
@@ -209,7 +221,7 @@ public final class Model {
             } catch ClientError.notRunning {
                 return .notRunning
             } catch ClientError.unreadable {
-                return .failed("This app and its background service are different versions. Run tether install again.")
+                return .failed("This app and its background service are different versions. Run pivot install again.")
             } catch ClientError.system(let code) {
                 return .failed("The background service did not answer: \(String(cString: strerror(code)))")
             } catch {

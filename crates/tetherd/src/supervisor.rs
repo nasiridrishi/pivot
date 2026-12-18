@@ -249,6 +249,13 @@ impl Shared {
         });
     }
 
+    pub fn set_important_host(&self, host: Option<String>) {
+        match host {
+            Some(host) if !monitor::is_host(&host) => warn!(host, "not a host name"),
+            host => self.change_settings(|s| s.important_host = host),
+        }
+    }
+
     /// The user's own choice for the phone. Putting it first is a choice of connection, which
     /// ends tetherd's choosing.
     pub fn choose_routing(&self, routing: Routing) {
@@ -711,6 +718,11 @@ mod tests {
         s.switch_to(None);
         assert_eq!(s.status().settings.routing, Routing::Automatic);
         assert_eq!(s.monitor_input().switches, 4);
+        s.set_important_host(Some("example.com; rm".into()));
+        assert_eq!(s.status().settings.important_host, None);
+        s.set_important_host(Some("example.com".into()));
+        assert_eq!(s.monitor_input().important.as_deref(), Some("example.com"));
+        s.set_important_host(None);
         s.set_auto_switch(true);
         s.route_to(Some("en1"));
         assert!(s.status().settings.auto_switch);

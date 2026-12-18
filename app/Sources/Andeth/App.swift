@@ -12,7 +12,7 @@ enum Main {
         }
     }
 
-    /// `tether uninstall` runs this before it deletes the app, so that no login item is left
+    /// `pivot uninstall` runs this before it deletes the app, so that no login item is left
     /// pointing at nothing.
     private static func leave() {
         if SMAppService.mainApp.status == .enabled {

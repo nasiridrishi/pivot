@@ -17,8 +17,8 @@ chmod 755 "$WORK"
 RUN=/var/run/andeth
 FAILED=0
 
-pgrep -x tether-helper >/dev/null && { echo "stop tether-helper first"; exit 1; }
-pgrep -x tether >/dev/null && { echo "stop tether first"; exit 1; }
+pgrep -x pivot-helper >/dev/null && { echo "stop tether-helper first"; exit 1; }
+pgrep -x pivot >/dev/null && { echo "stop pivot first"; exit 1; }
 
 feths() { ifconfig -l | tr ' ' '\n' | grep '^feth' | sort; }
 feths >"$WORK/before"
@@ -54,7 +54,7 @@ start_helper() {
 
 start_tether() {
     : >"$WORK/tether.log"
-    sudo -u "#$USER_ID" env HOME="$USER_HOME" "$BIN/tether" connect >"$WORK/tether.log" 2>&1 &
+    sudo -u "#$USER_ID" env HOME="$USER_HOME" "$BIN/pivot" connect >"$WORK/tether.log" 2>&1 &
     n=0
     while ! grep -q ': address' "$WORK/tether.log" && [ "$n" -lt 100 ]; do n=$((n + 1)); sleep 0.25; done
     grep -q ': address' "$WORK/tether.log" && return 0
@@ -64,11 +64,11 @@ start_tether() {
     return 1
 }
 
-# "tether" is what `pgrep -x` sees, so the sudo wrapper is not matched.
+# "pivot" is what `pgrep -x` sees, so the sudo wrapper is not matched.
 stop_tether() {
-    pkill "$1" -x tether
+    pkill "$1" -x pivot
     n=0
-    while pgrep -x tether >/dev/null && [ "$n" -lt 40 ]; do n=$((n + 1)); sleep 0.25; done
+    while pgrep -x pivot >/dev/null && [ "$n" -lt 40 ]; do n=$((n + 1)); sleep 0.25; done
 }
 
 stop_helper() {
@@ -77,7 +77,7 @@ stop_helper() {
 }
 
 finish() {
-    pkill -INT -x tether 2>/dev/null
+    pkill -INT -x pivot 2>/dev/null
     sleep 1
     [ -n "${GUARDIAN:-}" ] && stop_helper
     "$BIN/tether-helper" cleanup >>"$WORK/helper.log" 2>&1
@@ -102,8 +102,8 @@ start_helper; start_tether
 stop_tether -9
 sleep 2
 feths | comm -13 "$WORK/before" - >"$WORK/mid"
-if [ -s "$WORK/mid" ]; then echo "FAIL  kill -9 tether left:"; cat "$WORK/mid"; FAILED=1; else echo "PASS  kill -9 tether (helper stays, link gone)"; fi
-start_tether && echo "PASS  reconnect after kill -9 tether"
+if [ -s "$WORK/mid" ]; then echo "FAIL  kill -9 pivot left:"; cat "$WORK/mid"; FAILED=1; else echo "PASS  kill -9 pivot (helper stays, link gone)"; fi
+start_tether && echo "PASS  reconnect after kill -9 pivot"
 stop_tether -INT; stop_helper
 expect_clean "normal stop"
 

@@ -41,7 +41,7 @@ pub struct Settings {
     pub auto_switch: bool,
     /// The built-in interface to put ahead of the others, such as `en1`.
     pub prefer: Option<String>,
-    /// An IPv4 address to measure the links against, in place of what tetherd finds itself.
+    /// A host to measure the links against, in place of the tunnel that tetherd finds itself.
     pub important_host: Option<String>,
 }
 

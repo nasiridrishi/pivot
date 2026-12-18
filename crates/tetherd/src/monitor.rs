@@ -2,16 +2,19 @@
 //! would serve better than the one in use.
 //!
 //! Each link is measured with echo requests that leave through that link only, so nothing
-//! has to be switched to compare them. The intervals, the window and the margins below are
-//! this program's own choices, not taken from any specification.
+//! has to be switched to compare them. They go to a server that is near wherever the Mac is,
+//! to a few that are far, and to the far end of the user's own tunnel if there is one: a
+//! link can be good to the first and poor to the rest. The targets, the intervals, the
+//! window, the weights and the margins below are this program's own choices, not taken from
+//! any specification.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::CStr;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -25,10 +28,13 @@ use crate::supervisor::Shared;
 const INTERVAL: Duration = Duration::from_secs(2);
 /// A reply that takes longer counts as lost.
 const REPLY_WAIT: Duration = Duration::from_secs(1);
-/// Two minutes of samples.
-const WINDOW: usize = 60;
-/// Fewer samples than this say too little to compare links.
+/// The newest samples kept of each target. A target has its turn every two to six seconds,
+/// so this spans one to three minutes.
+const WINDOW: usize = 30;
+/// Fewer samples than this, over all targets, say too little to compare links.
 const ENOUGH: u32 = 15;
+/// A link is compared only once it has this many samples of every target.
+const FEW: u32 = 5;
 /// A link that answers nothing for this many rounds is dead.
 const DEAD_AFTER: u32 = 3;
 /// Another link has to be better by this much, and by this share of the current cost.
@@ -47,24 +53,72 @@ const TAILSCALE: &[&str] = &[
     "/opt/homebrew/bin/tailscale",
     "/usr/local/bin/tailscale",
 ];
-/// Public resolvers that answer echo requests. They tell a dead link from a dead target, and
-/// stand in for a target when none is known.
-const ANCHORS: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(8, 8, 8, 8)];
+/// Public resolvers that answer echo requests from somewhere near, wherever the Mac is. The
+/// first is the near target. The second tells a dead link from a dead target.
+const ANCHORS: [Ipv4Addr; 2] = [Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(1, 1, 1, 1)];
+/// Hosts that one operator, Vultr, publishes for measuring the delay to its regions. They
+/// answer echo requests, and unlike the resolvers each is in one place. If they go away,
+/// the links are compared on the other targets alone.
+const FAR: [(&str, &str); 3] = [
+    ("US east", "nj-us-ping.vultr.com"),
+    ("US west", "lax-ca-us-ping.vultr.com"),
+    ("Europe", "fra-de-ping.vultr.com"),
+];
+const NAMES_EVERY: Duration = Duration::from_secs(30);
+/// How long a looked-up address is used before it is looked up again.
+const NAME_LIFE: Duration = Duration::from_secs(3600);
+/// The cost of a target that a link cannot reach while another link can: every reply late
+/// and every one lost.
+const UNREACHED_US: u32 = 1_000_000 + 100 * LOSS_COST_US;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
     /// The far end of the Tailscale tunnel that carries the most.
     Tailscale,
-    /// An address from the settings.
+    /// A host from the settings.
     Chosen,
-    Internet,
+    Near,
+    Far,
+}
+
+impl TargetKind {
+    /// How much a target counts in a link's cost. What the user's own traffic goes to counts
+    /// as much as the far targets together, and the near one least: nearly every link is
+    /// good to a server nearby.
+    fn weight(self) -> u32 {
+        match self {
+            Self::Tailscale | Self::Chosen => 6,
+            Self::Far => 2,
+            Self::Near => 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
     pub kind: TargetKind,
+    #[serde(default)]
+    pub name: String,
     pub address: String,
+}
+
+/// A target with its address looked up.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Aim {
+    kind: TargetKind,
+    name: String,
+    address: Ipv4Addr,
+}
+
+impl From<&Aim> for Target {
+    fn from(aim: &Aim) -> Self {
+        Self {
+            kind: aim.kind,
+            name: aim.name.clone(),
+            address: aim.address.to_string(),
+        }
+    }
 }
 
 /// Times are in microseconds, over the window.
@@ -94,7 +148,11 @@ pub struct Recommendation {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
+    /// The target that counts most.
     pub target: Target,
+    /// Every target that some link reaches.
+    #[serde(default)]
+    pub targets: Vec<Target>,
     pub links: Vec<LinkReport>,
     pub recommendation: Option<Recommendation>,
     /// The built-in interface that the helper has put first.
@@ -102,7 +160,7 @@ pub struct Report {
     pub preference_error: Option<String>,
 }
 
-/// The replies of one link, newest last. `None` is a lost one.
+/// The replies of one link from one target, newest last. `None` is a lost one.
 #[derive(Default)]
 struct Samples(VecDeque<Option<u32>>);
 
@@ -144,6 +202,149 @@ impl Samples {
             cost_us,
         }
     }
+}
+
+impl Samples {
+    fn answered(&self) -> bool {
+        self.0.iter().any(Option::is_some)
+    }
+}
+
+/// One link's reports for each target, as one report. `parts` holds the weight and the report
+/// for every target that some link reaches, so that all links are judged on the same ones.
+fn combine(interface: &str, primary: bool, alive: bool, parts: &[(u32, LinkReport)]) -> LinkReport {
+    let weighted = |value: &dyn Fn(&LinkReport) -> Option<u32>| {
+        let (sum, weights) = parts
+            .iter()
+            .filter_map(|(weight, part)| Some((u64::from(*weight), u64::from(value(part)?))))
+            .fold((0, 0), |(sum, weights), (weight, value)| {
+                (sum + weight * value, weights + weight)
+            });
+        (weights > 0).then(|| (sum / weights) as u32)
+    };
+    let known = !parts.is_empty() && parts.iter().all(|(_, part)| part.samples >= FEW);
+    LinkReport {
+        interface: interface.to_owned(),
+        primary,
+        alive,
+        samples: parts.iter().map(|(_, part)| part.samples).sum(),
+        lost: parts.iter().map(|(_, part)| part.lost).sum(),
+        median_us: weighted(&|part| part.median_us),
+        slow_us: weighted(&|part| part.slow_us),
+        jitter_us: weighted(&|part| part.jitter_us),
+        cost_us: known
+            .then(|| weighted(&|part| Some(part.cost_us.unwrap_or(UNREACHED_US))))
+            .flatten(),
+    }
+}
+
+/// Addresses of host names, looked up apart from the rounds: a lookup takes as long as the
+/// resolver likes, and a round must not wait for it.
+#[derive(Default)]
+struct Names(Mutex<HashMap<String, (Ipv4Addr, Instant)>>);
+
+impl Names {
+    fn get(&self, host: &str) -> Option<Ipv4Addr> {
+        if let Ok(address) = host.parse() {
+            return Some(address);
+        }
+        let names = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        names.get(host).map(|&(address, _)| address)
+    }
+
+    /// An address that can no longer be looked up stays in use.
+    fn refresh(&self, host: &str) {
+        let fresh = {
+            let names = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            names
+                .get(host)
+                .is_some_and(|(_, at)| at.elapsed() < NAME_LIFE)
+        };
+        if fresh || host.parse::<Ipv4Addr>().is_ok() {
+            return;
+        }
+        let found = (host, 0).to_socket_addrs().ok().and_then(|mut all| {
+            all.find_map(|address| match address {
+                SocketAddr::V4(v4) => Some(*v4.ip()),
+                SocketAddr::V6(_) => None,
+            })
+        });
+        match found {
+            Some(address) => {
+                debug!(host, %address, "looked up");
+                let mut names = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+                names.insert(host.to_owned(), (address, Instant::now()));
+            }
+            None => debug!(host, "could not be looked up"),
+        }
+    }
+
+    fn keep_fresh(self: &Arc<Self>, shared: &Arc<Shared>) {
+        let (names, shared) = (self.clone(), shared.clone());
+        thread::spawn(move || {
+            while !shared.quitting() {
+                for (_, host) in FAR {
+                    names.refresh(host);
+                }
+                if let Some(host) = shared.monitor_input().important.filter(|h| is_host(h)) {
+                    names.refresh(&host);
+                }
+                thread::sleep(NAMES_EVERY);
+            }
+        });
+    }
+}
+
+/// Whether the text could be a host name or an IPv4 address, and nothing else.
+pub fn is_host(text: &str) -> bool {
+    let plain = text
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    plain && !text.is_empty() && text.len() <= 253 && !text.starts_with(['-', '.'])
+}
+
+/// What to measure against: the user's own target if there is one, the near one, and each
+/// far one whose address is known.
+fn aims(names: &Names, chosen: Option<&str>, tunnel: Option<Ipv4Addr>) -> Vec<Aim> {
+    let mut aims = Vec::new();
+    let chosen = chosen.and_then(|host| Some((host, names.get(host)?)));
+    match (chosen, tunnel) {
+        (Some((host, address)), _) => aims.push(Aim {
+            kind: TargetKind::Chosen,
+            name: host.to_owned(),
+            address,
+        }),
+        (None, Some(address)) => aims.push(Aim {
+            kind: TargetKind::Tailscale,
+            name: "Tailscale tunnel".into(),
+            address,
+        }),
+        (None, None) => {}
+    }
+    aims.push(near());
+    for (name, host) in FAR {
+        if let Some(address) = names.get(host) {
+            aims.push(Aim {
+                kind: TargetKind::Far,
+                name: name.into(),
+                address,
+            });
+        }
+    }
+    let mut seen = HashSet::new();
+    aims.retain(|aim| seen.insert(aim.address));
+    aims
+}
+
+/// The targets whose turn it is in a round: one of the far ones, and one of the others.
+fn turn(aims: &[Aim], round: u16) -> Vec<Ipv4Addr> {
+    let (far, others): (Vec<&Aim>, Vec<&Aim>) =
+        aims.iter().partition(|aim| aim.kind == TargetKind::Far);
+    [others, far]
+        .iter()
+        .filter(|group| !group.is_empty())
+        .map(|group| group[usize::from(round) % group.len()].address)
+        .collect()
 }
 
 fn mean(values: &[u32]) -> Option<u32> {
@@ -218,7 +419,8 @@ struct Candidate {
 struct Link {
     index: u32,
     socket: OwnedFd,
-    samples: Samples,
+    /// By target.
+    samples: HashMap<Ipv4Addr, Samples>,
     /// Rounds in a row without any reply.
     quiet: u32,
 }
@@ -229,7 +431,8 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
     let mut judge = Judge::default();
     let mut round: u16 = 0;
     let mut tunnel: Option<(Instant, Option<Ipv4Addr>)> = None;
-    let mut target: Option<Ipv4Addr> = None;
+    let names = Arc::new(Names::default());
+    names.keep_fresh(shared);
     let mut tried = (None, 0);
     let mut switches = 0;
     let mut preference_error = None;
@@ -273,17 +476,14 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
         if tunnel.is_none_or(|(at, _)| at.elapsed() > TAILSCALE_EVERY) {
             tunnel = Some((started, tailscale_endpoint()));
         }
-        let chosen = input.important.as_deref().and_then(|h| h.parse().ok());
-        let (kind, address) = match (chosen, tunnel.and_then(|(_, a)| a)) {
-            (Some(a), _) => (TargetKind::Chosen, a),
-            (None, Some(a)) => (TargetKind::Tailscale, a),
-            (None, None) => (TargetKind::Internet, ANCHORS[0]),
-        };
-        if target != Some(address) {
-            debug!(%address, ?kind, "measuring against a new target");
-            target = Some(address);
-            links.clear();
-            judge = Judge::default();
+        let aims = aims(
+            &names,
+            input.important.as_deref().filter(|h| is_host(h)),
+            tunnel.and_then(|(_, address)| address),
+        );
+        for link in links.values_mut() {
+            link.samples
+                .retain(|address, _| aims.iter().any(|aim| aim.address == *address));
         }
 
         let candidates = candidates(input.phone.as_deref());
@@ -301,7 +501,7 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
                             Link {
                                 index: c.index,
                                 socket,
-                                samples: Samples::default(),
+                                samples: HashMap::new(),
                                 quiet: 0,
                             },
                         );
@@ -312,16 +512,31 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
         }
 
         round = round.wrapping_add(1);
-        probe(&mut links, address, round);
+        probe(&mut links, &turn(&aims, round), round);
         let primary = primary(&candidates);
+        // A target that no link reaches says nothing about the links.
+        let reached: Vec<&Aim> = aims
+            .iter()
+            .filter(|aim| {
+                links
+                    .values()
+                    .any(|l| l.samples.get(&aim.address).is_some_and(Samples::answered))
+            })
+            .collect();
+        let none = Samples::default();
         let mut reports: Vec<LinkReport> = links
             .iter()
             .map(|(name, link)| {
-                link.samples.report(
-                    name,
-                    primary.as_deref() == Some(name),
-                    link.quiet < DEAD_AFTER,
-                )
+                let primary = primary.as_deref() == Some(name);
+                let alive = link.quiet < DEAD_AFTER;
+                let parts: Vec<(u32, LinkReport)> = reached
+                    .iter()
+                    .map(|aim| {
+                        let samples = link.samples.get(&aim.address).unwrap_or(&none);
+                        (aim.kind.weight(), samples.report(name, primary, alive))
+                    })
+                    .collect();
+                combine(name, primary, alive, &parts)
             })
             .collect();
         reports.sort_by(|a, b| a.interface.cmp(&b.interface));
@@ -346,16 +561,25 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
             shared.route_to(Some(&advice.interface));
         }
         shared.set_report(Some(Report {
-            target: Target {
-                kind,
-                address: address.to_string(),
-            },
+            target: aims
+                .iter()
+                .max_by_key(|aim| aim.kind.weight())
+                .map_or_else(|| Target::from(&near()), Target::from),
+            targets: reached.iter().map(|aim| Target::from(*aim)).collect(),
             links: reports,
             recommendation,
             preferred: helper.preferred().map(|unit| format!("en{unit}")),
             preference_error: preference_error.clone(),
         }));
         thread::sleep(INTERVAL.saturating_sub(started.elapsed()));
+    }
+}
+
+fn near() -> Aim {
+    Aim {
+        kind: TargetKind::Near,
+        name: "Nearby".into(),
+        address: ANCHORS[0],
     }
 }
 
@@ -367,24 +591,24 @@ pub fn unit(interface: &str) -> Option<u8> {
     (plain && canonical).then(|| digits.parse().ok()).flatten()
 }
 
-/// Sends one echo request per link, and a second one to another host on a link that has
-/// gone quiet, then collects the replies.
-fn probe(links: &mut HashMap<String, Link>, target: Ipv4Addr, round: u16) {
-    let anchor = ANCHORS
-        .into_iter()
-        .find(|a| *a != target)
-        .unwrap_or(ANCHORS[1]);
+/// Sends one echo request per link to each target, and one more to another host on a link
+/// that has gone quiet, then collects the replies.
+fn probe(links: &mut HashMap<String, Link>, targets: &[Ipv4Addr], round: u16) {
+    let anchor = ANCHORS[1];
     let sent = Instant::now();
     let mut waiting = 0;
     for link in links.values() {
-        if send(&link.socket, target, link.index, round).is_ok() {
-            waiting += 1;
+        for &target in targets {
+            if send(&link.socket, target, link.index, round).is_ok() {
+                waiting += 1;
+            }
         }
-        if link.quiet > 0 {
+        if link.quiet > 0 && !targets.contains(&anchor) {
             let _ = send(&link.socket, anchor, link.index, round);
         }
     }
-    let mut answers: HashMap<&str, (Option<u32>, bool)> = HashMap::new();
+    let mut answers: HashMap<(String, Ipv4Addr), u32> = HashMap::new();
+    let mut heard: HashSet<String> = HashSet::new();
     while waiting > 0 {
         let left = REPLY_WAIT.saturating_sub(sent.elapsed());
         if left.is_zero() {
@@ -412,23 +636,25 @@ fn probe(links: &mut HashMap<String, Link>, target: Ipv4Addr, round: u16) {
         for (name, link) in links.iter() {
             while let Some(from) = receive(&link.socket, link.index, round) {
                 let took = sent.elapsed().as_micros().min(u128::from(u32::MAX)) as u32;
-                let answer = answers.entry(name.as_str()).or_default();
-                answer.1 = true;
-                if from == target && answer.0.is_none() {
-                    answer.0 = Some(took);
+                heard.insert(name.clone());
+                let key = (name.clone(), from);
+                if targets.contains(&from) && !answers.contains_key(&key) {
+                    answers.insert(key, took);
                     waiting -= 1;
                 }
             }
         }
     }
-    let answers: HashMap<String, (Option<u32>, bool)> = answers
-        .into_iter()
-        .map(|(name, answer)| (name.to_owned(), answer))
-        .collect();
     for (name, link) in links.iter_mut() {
-        let (reply, any) = answers.get(name).copied().unwrap_or_default();
-        link.samples.push(reply);
-        link.quiet = if any { 0 } else { link.quiet + 1 };
+        for &target in targets {
+            let reply = answers.get(&(name.clone(), target)).copied();
+            link.samples.entry(target).or_default().push(reply);
+        }
+        link.quiet = if heard.contains(name) {
+            0
+        } else {
+            link.quiet + 1
+        };
     }
 }
 
@@ -788,6 +1014,74 @@ mod tests {
                 urgent: false
             })
         );
+    }
+
+    #[test]
+    fn targets_are_weighed_and_a_link_needs_samples_of_each() {
+        let part = |values: &[Option<u32>]| link("en0", true, values);
+        let both = [
+            (TargetKind::Near.weight(), part(&[Some(40_000); 10])),
+            (TargetKind::Far.weight(), part(&[Some(340_000); 10])),
+        ];
+        let r = combine("en0", true, true, &both);
+        assert_eq!((r.samples, r.lost), (20, 0));
+        assert_eq!(r.slow_us, Some(240_000));
+        assert_eq!(r.cost_us, Some(240_000));
+        let thin = [both[0].clone(), (2, part(&[Some(340_000); 3]))];
+        assert_eq!(combine("en0", true, true, &thin).cost_us, None);
+        let cut_off = [both[0].clone(), (2, part(&[None; 10]))];
+        let r = combine("en0", true, true, &cut_off);
+        assert_eq!(r.cost_us, Some((40_000 + 2 * UNREACHED_US) / 3));
+        assert_eq!(r.slow_us, Some(40_000));
+        assert_eq!(combine("en0", true, true, &[]).cost_us, None);
+    }
+
+    #[test]
+    fn each_round_has_a_far_target_and_another() {
+        let names = Names::default();
+        let tunnel = Ipv4Addr::new(192, 0, 2, 1);
+        assert_eq!(aims(&names, None, None), [near()]);
+        assert_eq!(
+            aims(&names, Some("192.0.2.9"), Some(tunnel))[0].kind,
+            TargetKind::Chosen
+        );
+        assert_eq!(
+            aims(&names, Some("not.looked.up"), Some(tunnel))[0].address,
+            tunnel
+        );
+        assert_eq!(aims(&names, Some("8.8.8.8"), None).len(), 1);
+        let far = |last| Aim {
+            kind: TargetKind::Far,
+            name: String::new(),
+            address: Ipv4Addr::new(198, 51, 100, last),
+        };
+        let all = [
+            aims(&names, None, Some(tunnel)),
+            vec![far(1), far(2), far(3)],
+        ]
+        .concat();
+        assert_eq!(turn(&all, 0), [tunnel, far(1).address]);
+        assert_eq!(turn(&all, 1), [ANCHORS[0], far(2).address]);
+        assert_eq!(turn(&all, 2), [tunnel, far(3).address]);
+        assert_eq!(turn(&[near()], 7), [ANCHORS[0]]);
+    }
+
+    #[test]
+    fn only_host_names_and_addresses_are_hosts() {
+        for good in ["example.com", "192.0.2.1", "a-b.example"] {
+            assert!(is_host(good), "{good}");
+        }
+        for bad in [
+            "",
+            "-x.example",
+            ".example",
+            "a b",
+            "a;b",
+            "a/b",
+            &"a".repeat(254),
+        ] {
+            assert!(!is_host(bad), "{bad}");
+        }
     }
 
     #[test]

@@ -67,7 +67,7 @@ fn wait_for_link(path: &std::path::Path) -> anyhow::Result<ExitCode> {
         }
         thread::sleep(POLL);
     }
-    bail!("no address within {PATIENCE:?}; see `tether status`");
+    bail!("no address within {PATIENCE:?}; see `pivot status`");
 }
 
 fn announce(shared: &Shared) {

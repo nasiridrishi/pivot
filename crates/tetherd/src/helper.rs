@@ -81,7 +81,7 @@ impl Helper {
                 "macOS would not run DHCP on the new interface; the helper's log has the reason"
             ),
             Outcome::BadRequest if matches!(request, Request::Prefer(_)) => bail!(
-                "the installed tether-helper is older than this tetherd; run tether install again"
+                "the installed tether-helper is older than this tetherd; run pivot install again"
             ),
             other => bail!("tether-helper refused {request:?}: {other:?}"),
         }

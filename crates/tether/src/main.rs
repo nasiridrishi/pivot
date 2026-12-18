@@ -16,7 +16,10 @@ use clap::{ArgAction, Parser, Subcommand};
 use tracing::level_filters::LevelFilter;
 
 #[derive(Parser)]
-#[command(name = "tether", about = "USB tethering for RNDIS phones on macOS")]
+#[command(
+    name = "pivot",
+    about = "Compares a Mac's connections, and tethers RNDIS phones over USB"
+)]
 struct Cli {
     /// Log more: -v info, -vv debug, -vvv trace
     #[arg(short, long, global = true, action = ArgAction::Count)]

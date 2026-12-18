@@ -1,7 +1,7 @@
 #!/bin/sh
 # Proves that traffic uses the phone when no other link is up.
 #
-# Run `tether connect` first and unplug the Ethernet cable when asked. Wi-Fi is switched off
+# Run `pivot connect` first and unplug the Ethernet cable when asked. Wi-Fi is switched off
 # for the test and back on at the end. A separate timer restores it even if this script dies.
 
 set -u
@@ -17,7 +17,7 @@ wifi_on() { networksetup -setairportpower "$WIFI" on; }
 : >"$LOG"
 networksetup -getairportpower "$WIFI" | grep -q ': On' || { say "Wi-Fi is already off; not starting"; exit 1; }
 FETH=$(ifconfig -l | tr ' ' '\n' | grep '^feth' | while read -r i; do ipconfig getifaddr "$i" >/dev/null && echo "$i"; done | head -1)
-[ -n "$FETH" ] || { say "no feth interface has an address; run tether connect first"; exit 1; }
+[ -n "$FETH" ] || { say "no feth interface has an address; run pivot connect first"; exit 1; }
 GATEWAY=$(ipconfig getoption "$FETH" router)
 
 say "using $FETH, gateway $GATEWAY. Unplug the Ethernet cable within 60 s."

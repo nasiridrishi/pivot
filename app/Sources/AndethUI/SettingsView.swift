@@ -19,6 +19,14 @@ public struct SettingsView: View {
                         set: { model.setWatchLinks($0) })
                 )
                 .disabled(model.status == nil)
+                TextField(
+                    "Measure against", text: $model.hostDraft,
+                    prompt: Text("Public servers, near and far")
+                )
+                .onSubmit { model.saveHost() }
+                .onAppear { model.showHost() }
+                .disabled(model.status?.settings.watchLinks != true)
+                .help("A host of your own to add, such as a VPN or office server")
                 Toggle(
                     "Open at login",
                     isOn: Binding(

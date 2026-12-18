@@ -182,7 +182,7 @@ fn problems(r: &Report) -> Vec<String> {
         None if r.session_error.is_none() => add("tetherd is not running".into()),
         None => {}
         Some(s) => match s.state {
-            State::Disconnected => add("disconnected by request; run `tether connect`".into()),
+            State::Disconnected => add("disconnected by request; run `pivot connect`".into()),
             State::Retrying => add(format!(
                 "the last link failed: {}",
                 s.last_error.as_deref().unwrap_or("unknown error")

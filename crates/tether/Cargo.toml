@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[[bin]]
+name = "pivot"
+path = "src/main.rs"
+
 [dependencies]
 andeth-proto.workspace = true
 andeth-rndis.workspace = true

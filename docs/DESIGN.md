@@ -16,21 +16,30 @@ itself loses its connection. A VPN can still come first.
 ## Comparing connections
 
 `tetherd` measures every built-in connection and the phone, each through its own interface, so
-nothing is switched to compare them. Every two seconds it sends one echo request per link to
-the far end of the Tailscale tunnel that routes a subnet or carries traffic. Without Tailscale
-it uses a public resolver, and `important_host` in the settings file names another IPv4 address.
-This costs about 3 MB a day on each link.
+nothing is switched to compare them. Every two seconds it sends two echo requests per link, to
+targets that take turns:
 
-A link's cost is the delay that only one reply in twenty exceeds, plus the mean change between
-replies, plus 25 ms for each percent lost, over two minutes. An average would hide a link that
-keeps spiking. Another link is recommended when it has been better by 30 ms and by 15% for a
+| Target | What it is | Weight |
+|---|---|---|
+| Nearby | A public resolver, 8.8.8.8, which answers from wherever is near | 1 |
+| US east, US west, Europe | Hosts that Vultr publishes for measuring delay to its regions | 2 each |
+| Your own | The far end of the Tailscale tunnel that routes a subnet or carries traffic, or the host named under Measure against in the app's settings | 6 |
+
+A link can be good to a server nearby and poor to another continent, which is why the far
+targets count for more. A target that no link reaches is left out, so a server that goes away
+cannot favour one link. This costs about 6 MB a day on each link.
+
+For each target, a link's cost is the delay that only one reply in twenty exceeds, plus the
+mean change between replies, plus 25 ms for each percent lost, over its last 30 replies. An
+average would hide a link that keeps spiking. The link's cost is the weighted mean over the
+targets. Another link is recommended when it has been better by 30 ms and by 15% for a
 minute, or at once when the link in use has stopped answering. After a switch nothing is
 recommended for five minutes unless the link in use is dead. These numbers are Pivot's own
 choices.
 
-`tether switch best`, or Automatic in the menu bar app, makes `tetherd` switch to what it
+`pivot switch best`, or Automatic in the menu bar app, makes `tetherd` switch to what it
 would recommend without being asked; the phone is left out while it is set to `never`.
-Choosing a connection by hand ends that. `tether switch <interface>` and the menu bar app put
+Choosing a connection by hand ends that. `pivot switch <interface>` and the menu bar app put
 the chosen interface first: the phone through `always` above, Ethernet or Wi-Fi through a rank the helper holds on
 `en` plus a unit number, which ends with the helper's connection like the phone's rank.
 Speed is not measured.

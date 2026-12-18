@@ -6,6 +6,8 @@ public enum Request: Equatable, Sendable {
     case setAutoConnect(Bool)
     case setWatchLinks(Bool)
     case setAutoSwitch(Bool)
+    /// A host name or an IPv4 address, or nil for what `tetherd` finds itself.
+    case setImportantHost(String?)
     /// An interface name. Only names that `tetherd` reported are sent.
     case switchTo(String)
 
@@ -19,6 +21,11 @@ public enum Request: Equatable, Sendable {
         case .setAutoConnect(let on): #"{"set_auto_connect":\#(on)}"# + "\n"
         case .setWatchLinks(let on): #"{"set_watch_links":\#(on)}"# + "\n"
         case .setAutoSwitch(let on): #"{"set_auto_switch":\#(on)}"# + "\n"
+        case .setImportantHost(nil): #"{"set_important_host":null}"# + "\n"
+        case .setImportantHost(let host?):
+            // What is left of a host name needs no escaping, and `tetherd` checks it again.
+            #"{"set_important_host":"\#(host.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") })"}"#
+                + "\n"
         case .switchTo(let interface):
             // Interface names are letters and digits, so this needs no escaping.
             #"{"switch_to":"\#(interface.filter { $0.isLetter || $0.isNumber })"}"# + "\n"
@@ -115,7 +122,7 @@ public enum Places {
     public static var support: URL { library("Application Support/andeth") }
     public static var daemonLog: URL { library("Logs/andeth/tetherd.log") }
     public static var helperLog: URL { URL(filePath: "/Library/Logs/andeth/helper.log") }
-    public static var tether: URL { support.appending(path: "bin/tether") }
+    public static var command: URL { support.appending(path: "bin/pivot") }
     public static let agent = "local.andeth.tetherd"
 
     private static func library(_ path: String) -> URL {
