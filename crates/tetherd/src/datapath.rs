@@ -95,12 +95,19 @@ pub struct Pipes {
     limits: BatchLimits,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    /// The phone sent an INDICATE_STATUS with this code.
+    Status(u32),
+    /// Nothing happened; sent several times a second.
+    Tick,
+}
+
 /// What the control channel needs besides the session.
 pub struct Control<'a> {
     /// Set again after a RESET that lost it.
     pub filter: u32,
-    /// Called with each INDICATE_STATUS code.
-    pub on_status: &'a mut dyn FnMut(u32),
+    pub notify: &'a mut dyn FnMut(Notice),
 }
 
 fn control_loop<P: ControlPipe>(
@@ -111,6 +118,7 @@ fn control_loop<P: ControlPipe>(
     let mut next_keepalive = Instant::now() + KEEPALIVE_INTERVAL;
     let mut next_tick = Instant::now() + CONTROL_TICK;
     while !stop.load(Relaxed) {
+        (control.notify)(Notice::Tick);
         thread::sleep(TICK.min(next_tick.saturating_duration_since(Instant::now())));
         if Instant::now() < next_tick {
             continue;
@@ -135,7 +143,7 @@ fn control_loop<P: ControlPipe>(
         for event in session.take_events() {
             info!(?event, "message from phone");
             if let Event::Status(status) = event {
-                (control.on_status)(status);
+                (control.notify)(Notice::Status(status));
             }
         }
     }

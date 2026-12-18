@@ -108,13 +108,16 @@ mod tests {
         // SAFETY: fresh descriptors, each owned once.
         unsafe {
             assert_eq!(libc::pipe(fds.as_mut_ptr()), 0);
+            for fd in fds {
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+            }
             (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))
         }
     }
 
-    /// One test, because a child spawned by another would inherit the pipe.
     #[test]
     fn deaths_are_noticed() {
+        let _spawning = crate::SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         let (read, write) = pipe();
         assert!(!guardian_gone(&read));
         drop(write);

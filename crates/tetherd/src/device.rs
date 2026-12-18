@@ -5,11 +5,19 @@ use nusb::{Device, MaybeFuture};
 use tracing::warn;
 
 pub fn open_only_function() -> anyhow::Result<(Device, RndisFunction)> {
-    find()?.context("no usable RNDIS function found. Is USB tethering switched on?")
+    let phone = find()?.context("no usable RNDIS function found. Is USB tethering switched on?")?;
+    Ok((phone.device, phone.function))
+}
+
+pub struct Phone {
+    pub device: Device,
+    pub function: RndisFunction,
+    /// The product name the phone gives over USB, which is rarely its model.
+    pub name: Option<String>,
 }
 
 /// `None` if no phone offers RNDIS.
-pub fn find() -> anyhow::Result<Option<(Device, RndisFunction)>> {
+pub fn find() -> anyhow::Result<Option<Phone>> {
     let mut found = Vec::new();
     for info in nusb::list_devices()
         .wait()
@@ -39,7 +47,11 @@ pub fn find() -> anyhow::Result<Option<(Device, RndisFunction)>> {
         for r in &report.rejected {
             warn!(interface = r.control_interface, reason = %r.reason, "rejected");
         }
-        found.extend(report.functions.into_iter().map(|f| (device.clone(), f)));
+        found.extend(report.functions.into_iter().map(|function| Phone {
+            device: device.clone(),
+            function,
+            name: info.product_string().map(str::to_owned),
+        }));
     }
     match found.len() {
         0 => Ok(None),

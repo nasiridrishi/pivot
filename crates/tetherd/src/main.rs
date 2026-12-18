@@ -9,6 +9,9 @@ use andeth_proto::SOCKET_PATH;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use tetherd::ctl;
+use tetherd::helper;
+use tetherd::monitor;
+use tetherd::settings;
 use tetherd::supervisor::{self, Shared};
 use tracing::info;
 use tracing::level_filters::LevelFilter;
@@ -47,7 +50,8 @@ fn main() -> ExitCode {
 }
 
 fn run() -> anyhow::Result<()> {
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared::with_settings(settings::default_path()?));
+    shared.apply_auto_connect();
     let _server = ctl::serve(&ctl::default_path()?, shared.clone(), || {})?;
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
     let on_signal = shared.clone();
@@ -58,7 +62,10 @@ fn run() -> anyhow::Result<()> {
         }
     });
     info!(version = env!("CARGO_PKG_VERSION"), "tetherd started");
-    supervisor::run(&shared, Path::new(SOCKET_PATH));
+    let helper = Arc::new(helper::Shared::new(Path::new(SOCKET_PATH)));
+    let (watched, through) = (shared.clone(), helper.clone());
+    thread::spawn(move || monitor::run(&watched, &through));
+    supervisor::run(&shared, &helper);
     info!("tetherd stopped");
     Ok(())
 }

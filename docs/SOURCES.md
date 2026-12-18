@@ -15,7 +15,17 @@ Facts and constants come from these files. No code is copied from any of them.
   - `include/uapi/linux/if_ether.h`: MAC address length
 - `apple-oss-distributions/xnu` at `f6217f891ac0bb64f3d375211650a4c1ff8ca1ea` (APSL)
   - `bsd/net/if_fake.c`, `bsd/net/if_fake_var.h`, `bsd/net/if.c`, `bsd/net/bpf.c`
-- The installed macOS SDK: `sys/sockio.h`, `net/bpf.h`
+- `apple-oss-distributions/configd` at `585b7f2fca293f4642d21d15c5daf187f63c4796` (APSL)
+  - `SystemConfiguration.fproj/SCNetworkConfigurationPrivate.h`, `Plugins/IPMonitor/ip_plugin.c`
+    (`InterfaceRankGetRankAssertion`, `get_rank_changes`): what each rank does
+  - `IPMonitorControl/IPMonitorControlServer.c`, `scutil.tproj/tests.c` (`do_rank`): interface
+    ranks need root and end with the process that set them
+- `apple-oss-distributions/bootp` at `63cb751ca6a4e148704a701090481fd9a895dda0` (APSL)
+  - `IPConfiguration.bproj/ipconfigd.c`: removes a service's rank at each publish
+- The installed macOS SDK: `sys/sockio.h`, `net/bpf.h`, `netinet/ip_icmp.h` (echo message
+  types), `netinet/in.h` (`IP_BOUND_IF`, through the libc crate)
+- RFC 792 (echo message layout and checksum) and RFC 791 (header length field), for the
+  monitor's probes
 - `jwise/HoRNDIS` at `10ba210bec2ce0538f2a3c126cec3fe2dc33535e` (GPL-2.0-or-later per the
   header of `HoRNDIS.cpp`). Behavioural reference only.
 
@@ -58,6 +68,8 @@ on a link already in that state.
 
 ## Observed on macOS 27.2.1
 
+- A `PrimaryRank` set on the service `DHCP-feth0` vanished when the lease was published, while
+  the process that had set it was still running.
 - A request can also be accepted and leave no IPv4 service (4 of 10 cycles). A stale record of
   an earlier feth with the same name is the suspected cause, unconfirmed. A request that stays shows a service within 0.4 s and a lease within 3 s.
 - A new feth interface is unknown to IPConfiguration at first: `ipconfig set` answered

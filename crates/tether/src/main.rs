@@ -39,6 +39,12 @@ enum Command {
     Disconnect,
     /// Show what tetherd is doing
     Status(status::StatusArgs),
+    /// Show or choose when the Mac uses the phone for its traffic
+    Route(status::RouteArgs),
+    /// Compare the connections the Mac could use, as tetherd measures them
+    Links,
+    /// Make one connection carry the Mac's traffic
+    Switch(status::SwitchArgs),
     /// Collect everything needed to explain a problem
     Diagnose(diagnose::Args),
     /// Connect by itself from now on, through launchd
@@ -64,7 +70,7 @@ fn main() -> ExitCode {
     // Only for commands that print and exit: elsewhere a closed socket must stay an error.
     if matches!(
         cli.command,
-        Command::List(_) | Command::Status(_) | Command::Diagnose(_)
+        Command::List(_) | Command::Status(_) | Command::Links | Command::Diagnose(_)
     ) {
         // SAFETY: restores the default action for one signal.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
@@ -76,6 +82,9 @@ fn main() -> ExitCode {
         Command::Connect(args) => connect::run(&args),
         Command::Disconnect => status::disconnect(),
         Command::Status(args) => status::status(&args),
+        Command::Route(args) => status::route(&args),
+        Command::Links => status::links(),
+        Command::Switch(args) => status::switch(&args),
         Command::Diagnose(args) => diagnose::run(&args),
         Command::Install(args) => install::install(&args),
         Command::Uninstall(args) => install::uninstall(&args),

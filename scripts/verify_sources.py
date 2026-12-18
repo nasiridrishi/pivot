@@ -83,6 +83,9 @@ def sdk_value(header, symbol):
 #include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <net/if.h>
+#include <netinet/in_systm.h>
+#include <netinet/in.h>
+#include <netinet/ip.h>
 #include <{header}>
 int main(void) {{ printf("%llu", (unsigned long long)({symbol})); }}"""
     with tempfile.TemporaryDirectory() as d:

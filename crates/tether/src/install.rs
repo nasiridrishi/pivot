@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::thread;
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use tetherd::ctl::{self, Request};
+use tetherd::settings;
 
 const LABEL: &str = "local.andeth.tetherd";
 const SYSTEM_HELPER: &str = "/Library/Application Support/andeth/tether-helper";
@@ -20,6 +21,11 @@ const SYSTEM_CHANGES: [&str; 5] = [
     "/Library/Logs/andeth/",
     "/Library/Logs/andeth/helper.log",
 ];
+const APP: &str = "Pivot.app";
+/// What the app was called before, which an older install may still have.
+const FORMER_APP: &str = "andeth.app";
+const APP_IDENTIFIER: &str = "local.andeth.menubar";
+const OPEN: &str = "/usr/bin/open";
 const LAUNCHCTL: &str = "/bin/launchctl";
 const SUDO: &str = "/usr/bin/sudo";
 const PATIENCE: Duration = Duration::from_secs(25);
@@ -38,6 +44,9 @@ struct Paths {
     plist: PathBuf,
     log_directory: PathBuf,
     log: PathBuf,
+    app: PathBuf,
+    /// In a directory that is usually on the PATH.
+    link: PathBuf,
 }
 
 impl Paths {
@@ -51,6 +60,8 @@ impl Paths {
             plist: home.join(format!("Library/LaunchAgents/{LABEL}.plist")),
             log: log_directory.join("tetherd.log"),
             log_directory,
+            app: home.join("Applications").join(APP),
+            link: home.join(".local/bin/tether"),
         })
     }
 
@@ -63,12 +74,21 @@ impl Paths {
         ]
     }
 
+    /// Whether the link is absent or one that `install` made.
+    fn link_is_free(&self) -> bool {
+        match fs::read_link(&self.link) {
+            Ok(target) => target == self.bin.join("tether"),
+            Err(e) => e.kind() == io::ErrorKind::NotFound,
+        }
+    }
+
     fn everything(&self) -> Vec<String> {
         let directories = [&self.directory, &self.bin, &self.log_directory];
         directories
             .map(|d| format!("{}/", d.display()))
             .into_iter()
             .chain(self.files().map(|f| f.display().to_string()))
+            .chain([format!("{}/", self.app.display())])
             .collect()
     }
 }
@@ -89,7 +109,10 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
     for path in paths.everything() {
         println!("  {path}");
     }
-    println!("and starts {LABEL} for your login session.");
+    if paths.link_is_free() && paths.link.parent().is_some_and(Path::is_dir) {
+        println!("  {}", paths.link.display());
+    }
+    println!("and starts {LABEL} for your login session, and the menu bar app.");
     println!("As root, it runs this, and sudo asks for your password:");
     println!("  sudo {}", show(&command));
     println!("which creates:");
@@ -110,12 +133,18 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
             );
         }
     }
-    for path in paths.files() {
+    if !here.join(APP).is_dir() {
+        bail!(
+            "{} is missing; run scripts/build_app.sh",
+            here.join(APP).display()
+        );
+    }
+    for path in paths.files().into_iter().chain([paths.app.clone()]) {
         if path.symlink_metadata().is_ok() {
             bail!("{} exists; run `tether uninstall` first", path.display());
         }
     }
-    if ctl::request(&ctl::default_path()?, Request::Status)?.is_some() {
+    if ctl::request(&ctl::default_path()?, &Request::Status)?.is_some() {
         bail!("stop the running tether or tetherd first");
     }
     if !Command::new(SUDO)
@@ -143,11 +172,14 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
 pub fn uninstall(args: &Args) -> anyhow::Result<ExitCode> {
     let uid = user()?;
     let paths = Paths::new()?;
+    let settings_file = settings::default_path()?;
     if args.dry_run {
         println!("As you, `tether uninstall` stops {LABEL} and removes:");
         for path in paths.everything() {
             println!("  {path}");
         }
+        println!("  {}", settings_file.display());
+        println!("  {}, if `install` made it", paths.link.display());
         println!("As root, through sudo, it stops local.andeth.helper and removes:");
         for path in SYSTEM_CHANGES {
             println!("  {path}");
@@ -186,13 +218,33 @@ fn install_user(uid: u32, here: &Path, paths: &Paths) -> anyhow::Result<()> {
     launchctl(&["bootstrap", &target, &paths.plist.to_string_lossy()])?;
     println!("started {LABEL}");
     let socket = ctl::default_path()?;
-    if !wait_until(|| matches!(ctl::request(&socket, Request::Status), Ok(Some(_)))) {
+    if !wait_until(|| matches!(ctl::request(&socket, &Request::Status), Ok(Some(_)))) {
         bail!("tetherd did not start; see {}", paths.log.display());
+    }
+    if paths.link_is_free()
+        && paths.link.parent().is_some_and(Path::is_dir)
+        && paths.link.symlink_metadata().is_err()
+    {
+        symlink(paths.bin.join("tether"), &paths.link)?;
+        println!("created {}", paths.link.display());
+    }
+    copy_tree(&here.join(APP), &paths.app)?;
+    println!("created {}/", paths.app.display());
+    if !Command::new(OPEN).arg(&paths.app).status()?.success() {
+        eprintln!("could not open {}", paths.app.display());
     }
     Ok(())
 }
 
 fn uninstall_user(uid: u32, paths: &Paths) -> anyhow::Result<()> {
+    for app in [paths.app.clone(), paths.app.with_file_name(FORMER_APP)] {
+        if let Err(e) = remove_app(&app) {
+            eprintln!("{e:#}");
+        }
+    }
+    if paths.link_is_free() {
+        remove(&paths.link, |p| fs::remove_file(p))?;
+    }
     let target = format!("gui/{uid}/{LABEL}");
     if loaded(&target) {
         launchctl(&["bootout", &target])?;
@@ -206,8 +258,45 @@ fn uninstall_user(uid: u32, paths: &Paths) -> anyhow::Result<()> {
     }
     // Left behind only if tetherd was killed.
     remove(&ctl::default_path()?, |p| fs::remove_file(p))?;
+    remove(&settings::default_path()?, |p| fs::remove_file(p))?;
     for directory in [&paths.bin, &paths.directory, &paths.log_directory] {
         remove(directory, |p| fs::remove_dir(p))?;
+    }
+    Ok(())
+}
+
+/// Refuses anything that is not the menu bar app.
+fn remove_app(app: &Path) -> anyhow::Result<()> {
+    if app.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    let info = fs::read_to_string(app.join("Contents/Info.plist")).unwrap_or_default();
+    if app.is_symlink() || !info.contains(&format!("<string>{APP_IDENTIFIER}</string>")) {
+        bail!("{} is not the Pivot app; leaving it", app.display());
+    }
+    // Also quits the running app. Failure leaves at most a login item, which it reports.
+    for name in ["Pivot", "Andeth"] {
+        let program = app.join("Contents/MacOS").join(name);
+        if program.is_file() {
+            let _ = Command::new(program).arg("--leave").status();
+        }
+    }
+    remove(app, |p| fs::remove_dir_all(p))
+}
+
+fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::create_dir(to).with_context(|| format!("could not create {}", to.display()))?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
     }
     Ok(())
 }
@@ -326,6 +415,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_menu_bar_app_is_removed() {
+        let base = std::env::temp_dir().join(format!("andeth-app-{}", std::process::id()));
+        let source = base.join("source");
+        fs::create_dir_all(source.join("Contents")).unwrap();
+        let info = source.join("Contents/Info.plist");
+        fs::write(&info, "<string>com.example.other</string>").unwrap();
+        let copy = base.join("made/copy");
+        copy_tree(&source, &copy).unwrap();
+        assert!(remove_app(&copy).is_err());
+        assert!(copy.exists());
+        fs::write(
+            copy.join("Contents/Info.plist"),
+            format!("<string>{APP_IDENTIFIER}</string>"),
+        )
+        .unwrap();
+        remove_app(&copy).unwrap();
+        assert!(!copy.exists());
+        remove_app(&copy).unwrap();
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn the_plist_is_valid_even_with_an_awkward_home() {
         let base = PathBuf::from("/Users/a & b <c>/Library");
         let paths = Paths {
@@ -334,6 +445,8 @@ mod tests {
             plist: base.join("p"),
             log_directory: base.clone(),
             log: base.join("log"),
+            app: base.join("app"),
+            link: base.join("link"),
         };
         let mut child = Command::new("/usr/bin/plutil")
             .args(["-lint", "-s", "-"])

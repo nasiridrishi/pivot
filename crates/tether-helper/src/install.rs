@@ -202,6 +202,7 @@ mod tests {
 
     #[test]
     fn the_plist_is_valid() {
+        let _spawning = crate::SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = Command::new("/usr/bin/plutil")
             .args(["-lint", "-s", "-"])
             .stdin(Stdio::piped())

@@ -9,6 +9,7 @@ use anyhow::bail;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use tetherd::ctl::{self, Request};
+use tetherd::settings;
 use tetherd::supervisor::{self, Shared, State, Status};
 
 use crate::status::address;
@@ -26,10 +27,10 @@ pub struct Args {
 /// Uses a running tetherd if there is one, and otherwise stays in the foreground.
 pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
     let path = ctl::default_path()?;
-    if ctl::request(&path, Request::Connect)?.is_some() {
+    if ctl::request(&path, &Request::Connect)?.is_some() {
         return wait_for_link(&path);
     }
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared::with_settings(settings::default_path()?));
     let quit = shared.clone();
     let _server = ctl::serve(&path, shared.clone(), move || quit.quit())?;
     let mut signals = Signals::new([SIGINT, SIGTERM, SIGHUP])?;
@@ -42,7 +43,7 @@ pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
     let watcher = shared.clone();
     thread::spawn(move || announce(&watcher));
     println!("press Ctrl-C to disconnect");
-    supervisor::run(&shared, &args.helper);
+    supervisor::run(&shared, &tetherd::helper::Shared::new(&args.helper));
     let c = shared.status().counters;
     println!(
         "received {} frames, {} bytes, {} errors; sent {} frames, {} bytes in {} transfers, {} dropped",
@@ -55,7 +56,7 @@ pub fn run(args: &Args) -> anyhow::Result<ExitCode> {
 fn wait_for_link(path: &std::path::Path) -> anyhow::Result<ExitCode> {
     let start = Instant::now();
     while start.elapsed() < PATIENCE {
-        let Some(status) = ctl::request(path, Request::Status)? else {
+        let Some(status) = ctl::request(path, &Request::Status)? else {
             bail!("tetherd has exited");
         };
         if let Some(interface) = &status.interface

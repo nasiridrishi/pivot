@@ -8,11 +8,12 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use andeth_proto::Counters;
+use andeth_proto::{Counters, Routing};
 
 use crate::bpf::Bpf;
 use crate::feth::{self, Feth};
 use crate::log;
+use crate::rank::{self, Rank};
 use crate::record::{self, Entry, Record};
 use crate::relay::Relay;
 
@@ -46,8 +47,10 @@ pub enum Dhcp {
     Ipconfig,
 }
 
-/// Fields drop in order: the relay stops before the interfaces it uses are destroyed.
+/// Fields drop in order: the rank goes first, so that traffic has somewhere else to go, and
+/// the relay stops before the interfaces it uses are destroyed.
 pub struct Link {
+    rank: Rank,
     relay: Relay,
     hidden: Feth,
     visible: Feth,
@@ -110,6 +113,7 @@ impl Link {
         }
         let relay = Relay::start(bpf, ours)?;
         let link = Self {
+            rank: Rank::new(&visible.name),
             relay,
             hidden,
             visible,
@@ -146,6 +150,10 @@ impl Link {
     pub fn set_up(&self, up: bool) -> io::Result<()> {
         self.visible.set_up(up)
     }
+
+    pub fn set_routing(&mut self, routing: Routing) -> io::Result<()> {
+        self.rank.set(routing)
+    }
 }
 
 impl Drop for Link {
@@ -170,6 +178,9 @@ pub fn sweep() -> io::Result<()> {
     };
     for name in record::owned(&record, feth::observe) {
         log!("removing leftover", interface = name);
+        if let Err(e) = rank::release_leftover(&name) {
+            log!("could not look for a rank", interface = name, error = e);
+        }
         if let Err(e) = ipconfig(&name, "NONE") {
             log!("could not stop DHCP", interface = name, error = e);
         }

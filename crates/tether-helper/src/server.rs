@@ -9,11 +9,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::time::Duration;
 
-use andeth_proto::{Counters, Outcome, REQUEST_LEN, Reply, Request, SOCKET_PATH, fd};
+use andeth_proto::{Counters, Outcome, REQUEST_LEN, Reply, Request, Routing, SOCKET_PATH, fd};
 
 use crate::guardian::{self, Role};
 use crate::link::{self, CreateError, Dhcp, Link};
 use crate::log;
+use crate::rank::{self, Rank};
 
 static STOP: AtomicBool = AtomicBool::new(false);
 const TICK_MS: libc::c_int = 250;
@@ -32,6 +33,7 @@ pub fn guarded(uid: u32, dhcp: Dhcp) -> io::Result<()> {
                 return Ok(());
             }
             link::sweep()?;
+            rank::release_orphans();
             let path = Path::new(SOCKET_PATH);
             if no_server(path) {
                 remove_socket(path);
@@ -47,6 +49,7 @@ pub fn cleanup() -> io::Result<()> {
         return Err(io::Error::other("tether-helper is running"));
     }
     link::sweep()?;
+    rank::release_orphans();
     remove_socket(Path::new(SOCKET_PATH));
     Ok(())
 }
@@ -75,6 +78,7 @@ fn run(uid: u32, dhcp: Dhcp, guardian: &OwnedFd) -> io::Result<()> {
     let path = Path::new(SOCKET_PATH);
     let listener = bind(path, uid)?;
     link::sweep()?;
+    rank::release_orphans();
     log!("listening", path = SOCKET_PATH, uid = uid);
     let result = accept_loop(&listener, uid, dhcp, guardian);
     remove_socket(path);
@@ -134,11 +138,18 @@ fn accept_loop(
     Ok(())
 }
 
-/// Returns when the client disconnects. Whatever link it had is dropped.
+/// What one client has asked for. All of it goes when the client does.
+#[derive(Default)]
+struct Session {
+    link: Option<Link>,
+    preferred: Option<Rank>,
+}
+
+/// Returns when the client disconnects. Whatever it had is dropped.
 fn serve(client: &UnixStream, dhcp: Dhcp, guardian: &OwnedFd) -> io::Result<()> {
     client.set_read_timeout(Some(REQUEST_TIMEOUT))?;
     client.set_write_timeout(Some(REQUEST_TIMEOUT))?;
-    let mut link: Option<Link> = None;
+    let mut session = Session::default();
     let mut bytes = [0; REQUEST_LEN];
     while !stopping(guardian) {
         if !readable(client.as_raw_fd())? {
@@ -150,7 +161,7 @@ fn serve(client: &UnixStream, dhcp: Dhcp, guardian: &OwnedFd) -> io::Result<()> 
             Err(e) => return Err(e),
         }
         let (outcome, relay) = match Request::decode(&bytes) {
-            Ok(request) => handle(&mut link, request, dhcp),
+            Ok(request) => handle(&mut session, request, dhcp),
             Err(e) => {
                 log!("bad request", reason = format_args!("{e:?}"));
                 (Outcome::BadRequest, None)
@@ -158,16 +169,37 @@ fn serve(client: &UnixStream, dhcp: Dhcp, guardian: &OwnedFd) -> io::Result<()> 
         };
         let reply = Reply {
             outcome,
-            interface: link.as_ref().map_or("", Link::interface).to_owned(),
-            counters: link.as_ref().map_or(Counters::default(), Link::counters),
+            interface: session.link.as_ref().map_or("", Link::interface).to_owned(),
+            counters: session
+                .link
+                .as_ref()
+                .map_or(Counters::default(), Link::counters),
         };
         fd::send(client, &reply.encode(), relay.as_ref().map(AsFd::as_fd))?;
     }
     Ok(())
 }
 
-fn handle(link: &mut Option<Link>, request: Request, dhcp: Dhcp) -> (Outcome, Option<OwnedFd>) {
-    match (request, &*link) {
+fn handle(session: &mut Session, request: Request, dhcp: Dhcp) -> (Outcome, Option<OwnedFd>) {
+    let link = &mut session.link;
+    match (request, link.as_mut()) {
+        (Request::Prefer(unit), _) => {
+            // The earlier rank goes first, so that two interfaces are never both first.
+            session.preferred = None;
+            let Some(unit) = unit else {
+                return (Outcome::Done, None);
+            };
+            match prefer(unit) {
+                Ok(rank) => {
+                    session.preferred = Some(rank);
+                    (Outcome::Done, None)
+                }
+                Err(e) => {
+                    log!("preference not set", unit = unit, error = e);
+                    (system(&e), None)
+                }
+            }
+        }
         (Request::Hello | Request::Status, _) => (Outcome::Done, None),
         (Request::Create { .. }, Some(_)) => (Outcome::WrongState, None),
         (Request::Create { mac, mtu }, None) => match Link::create(mac, mtu, dhcp) {
@@ -188,12 +220,25 @@ fn handle(link: &mut Option<Link>, request: Request, dhcp: Dhcp) -> (Outcome, Op
             Ok(()) => (Outcome::Done, None),
             Err(e) => (system(&e), None),
         },
-        (Request::LinkState { .. }, None) => (Outcome::WrongState, None),
+        (Request::Route(routing), Some(l)) => match l.set_routing(routing) {
+            Ok(()) => (Outcome::Done, None),
+            Err(e) => {
+                log!("routing not changed", error = e);
+                (system(&e), None)
+            }
+        },
+        (Request::LinkState { .. } | Request::Route(_), None) => (Outcome::WrongState, None),
         (Request::Destroy, _) => {
             *link = None;
             (Outcome::Done, None)
         }
     }
+}
+
+fn prefer(unit: u8) -> io::Result<Rank> {
+    let mut rank = Rank::new(&rank::built_in(unit)?);
+    rank.set(Routing::Always)?;
+    Ok(rank)
 }
 
 fn stopping(guardian: &OwnedFd) -> bool {

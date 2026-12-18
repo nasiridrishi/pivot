@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use andeth_proto::SOCKET_PATH;
 use serde::Serialize;
 use tetherd::ctl::{self, Request};
+use tetherd::settings::Routing;
 use tetherd::supervisor::{State, Status};
 
 use crate::list::{self, DeviceReport};
@@ -98,7 +99,7 @@ fn collect() -> Report {
         },
     };
     let (session, session_error) =
-        match ctl::default_path().and_then(|p| ctl::request(&p, Request::Status)) {
+        match ctl::default_path().and_then(|p| ctl::request(&p, &Request::Status)) {
             Ok(status) => (status, None),
             Err(e) => (None, Some(format!("{e:#}"))),
         };
@@ -194,6 +195,18 @@ fn problems(r: &Report) -> Vec<String> {
                     add("tetherd is connected but its interface is gone".into());
                 } else if r.lease.is_none() {
                     add("the interface has no DHCP lease".into());
+                }
+                if let Some(e) = &s.routing_error {
+                    add(format!("the routing choice is not in effect: {e}"));
+                } else if s.routing == Some(Routing::Always)
+                    && r.lease.is_some()
+                    && !r.carries_default_route
+                {
+                    add(
+                        "set to always use the phone, but something else comes first, \
+                         perhaps a VPN"
+                            .into(),
+                    );
                 }
                 if s.counters.rx_errors > 0 {
                     add(format!(

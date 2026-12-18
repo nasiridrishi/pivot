@@ -14,17 +14,24 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::settings::Routing;
 use crate::supervisor::{Shared, Status};
 
 const TIMEOUT: Duration = Duration::from_secs(2);
 const LONGEST: u64 = 64 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Request {
     Status,
     Connect,
     Disconnect,
+    SetRouting(Routing),
+    SetAutoConnect(bool),
+    SetWatchLinks(bool),
+    SetAutoSwitch(bool),
+    /// An interface name, or nothing to leave the choice to macOS.
+    SwitchTo(Option<String>),
 }
 
 pub fn default_path() -> anyhow::Result<PathBuf> {
@@ -59,7 +66,7 @@ pub fn serve(
     if fs::metadata(dir)?.uid() != uid() {
         bail!("{} belongs to another user", dir.display());
     }
-    if request(path, Request::Status)?.is_some() {
+    if request(path, &Request::Status)?.is_some() {
         bail!("tetherd is already running");
     }
     match fs::remove_file(path) {
@@ -95,6 +102,11 @@ fn answer(client: &UnixStream, shared: &Shared, on_disconnect: &impl Fn()) -> an
     match serde_json::from_str(&line).context("unreadable request")? {
         Request::Status => {}
         Request::Connect => shared.connect(),
+        Request::SetRouting(routing) => shared.choose_routing(routing),
+        Request::SetAutoConnect(on) => shared.set_auto_connect(on),
+        Request::SetWatchLinks(on) => shared.set_watch_links(on),
+        Request::SetAutoSwitch(on) => shared.set_auto_switch(on),
+        Request::SwitchTo(interface) => shared.switch_to(interface.as_deref()),
         Request::Disconnect => {
             shared.disconnect();
             on_disconnect();
@@ -107,13 +119,13 @@ fn answer(client: &UnixStream, shared: &Shared, on_disconnect: &impl Fn()) -> an
 }
 
 /// `None` if no supervisor is running.
-pub fn request(path: &Path, request: Request) -> anyhow::Result<Option<Status>> {
+pub fn request(path: &Path, request: &Request) -> anyhow::Result<Option<Status>> {
     let Ok(mut socket) = UnixStream::connect(path) else {
         return Ok(None);
     };
     socket.set_read_timeout(Some(TIMEOUT))?;
     socket.set_write_timeout(Some(TIMEOUT))?;
-    let mut line = serde_json::to_string(&request)?;
+    let mut line = serde_json::to_string(request)?;
     line.push('\n');
     socket.write_all(line.as_bytes())?;
     let mut reply = String::new();
@@ -142,20 +154,51 @@ mod tests {
     use super::*;
     use crate::supervisor::State;
 
+    /// The menu bar app writes these itself.
+    #[test]
+    fn requests_have_these_forms() {
+        for (request, text) in [
+            (Request::Status, r#""status""#),
+            (Request::Connect, r#""connect""#),
+            (Request::Disconnect, r#""disconnect""#),
+            (
+                Request::SetRouting(Routing::Always),
+                r#"{"set_routing":"always"}"#,
+            ),
+            (
+                Request::SetAutoConnect(false),
+                r#"{"set_auto_connect":false}"#,
+            ),
+            (Request::SetWatchLinks(true), r#"{"set_watch_links":true}"#),
+            (Request::SetAutoSwitch(true), r#"{"set_auto_switch":true}"#),
+            (
+                Request::SwitchTo(Some("en1".into())),
+                r#"{"switch_to":"en1"}"#,
+            ),
+            (Request::SwitchTo(None), r#"{"switch_to":null}"#),
+        ] {
+            assert_eq!(serde_json::to_string(&request).unwrap(), text);
+        }
+    }
+
     #[test]
     fn one_server_answers_and_a_second_is_refused() {
         let dir = std::env::temp_dir().join(format!("andeth-ctl-{}", std::process::id()));
         let path = dir.join("s");
-        assert_eq!(request(&path, Request::Status).unwrap(), None);
+        assert_eq!(request(&path, &Request::Status).unwrap(), None);
         let shared = Arc::new(Shared::default());
         let server = serve(&path, shared.clone(), || {}).unwrap();
-        let status = request(&path, Request::Status).unwrap().unwrap();
+        let status = request(&path, &Request::Status).unwrap().unwrap();
         assert_eq!(status.state, State::Waiting);
         assert!(serve(&path, shared, || {}).is_err());
+        let status = request(&path, &Request::SetRouting(Routing::Always)).unwrap();
+        assert_eq!(status.unwrap().settings.routing, Routing::Always);
+        let status = request(&path, &Request::SetAutoConnect(false)).unwrap();
+        assert!(!status.unwrap().settings.auto_connect);
         let mut bad = UnixStream::connect(&path).unwrap();
         bad.write_all(b"nonsense\n").unwrap();
         drop(bad);
-        assert!(request(&path, Request::Disconnect).unwrap().is_some());
+        assert!(request(&path, &Request::Disconnect).unwrap().is_some());
         drop(server);
         assert!(!path.exists());
         fs::remove_dir(&dir).unwrap();

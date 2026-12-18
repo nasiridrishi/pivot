@@ -7,6 +7,7 @@ mod feth;
 mod guardian;
 mod install;
 mod link;
+mod rank;
 mod record;
 mod relay;
 mod server;
@@ -99,6 +100,11 @@ fn parse(args: impl Iterator<Item = String>) -> Result<Action, String> {
         Action::Serve { uid, dhcp }
     })
 }
+
+/// Held by tests that start processes, because a child can inherit another test's pipe in the
+/// moment before it is marked close-on-exec.
+#[cfg(test)]
+static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(test)]
 mod tests {

@@ -7,6 +7,7 @@ const FILES: &[(&str, &str)] = &[
         "tether-helper",
         include_str!("../../tether-helper/src/consts.rs"),
     ),
+    ("tetherd", include_str!("../../tetherd/src/consts.rs")),
 ];
 
 #[test]

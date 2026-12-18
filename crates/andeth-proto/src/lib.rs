@@ -1,8 +1,8 @@
 //! What `tetherd` and `tether-helper` say to each other.
 //!
 //! Requests have a fixed size and carry no strings. The helper chooses interface names, and
-//! the only values it takes from a caller are a MAC address and an MTU, both range-checked
-//! by `Request::decode`.
+//! the only values it takes from a caller are a MAC address, an MTU, one of a few choices and
+//! the unit number of a built-in interface, all checked by `Request::decode`.
 
 pub mod fd;
 pub mod frames;
@@ -18,10 +18,30 @@ pub const MTU_RANGE: std::ops::RangeInclusive<u16> = 1280..=1500;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Request {
     Hello,
-    Create { mac: [u8; 6], mtu: u16 },
-    LinkState { up: bool },
+    Create {
+        mac: [u8; 6],
+        mtu: u16,
+    },
+    LinkState {
+        up: bool,
+    },
+    /// Applies to the current link, and ends with it.
+    Route(Routing),
+    /// Puts the interface `en` plus this unit ahead of the others, or no interface. It lasts
+    /// until the next `Prefer` or the end of the connection.
+    Prefer(Option<u8>),
     Status,
     Destroy,
+}
+
+/// When macOS should send default traffic over the link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Routing {
+    /// Only if nothing that macOS ranks higher is up.
+    Automatic,
+    Always,
+    /// Only what asks for this interface.
+    Never,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,6 +58,8 @@ const CREATE: u8 = 2;
 const LINK_STATE: u8 = 3;
 const STATUS: u8 = 4;
 const DESTROY: u8 = 5;
+const ROUTE: u8 = 6;
+const PREFER: u8 = 7;
 
 impl Request {
     pub fn encode(&self) -> [u8; REQUEST_LEN] {
@@ -53,6 +75,19 @@ impl Request {
             Request::LinkState { up } => {
                 b[1] = LINK_STATE;
                 b[2] = u8::from(*up);
+            }
+            Request::Route(routing) => {
+                b[1] = ROUTE;
+                b[2] = match routing {
+                    Routing::Automatic => 0,
+                    Routing::Always => 1,
+                    Routing::Never => 2,
+                };
+            }
+            Request::Prefer(unit) => {
+                b[1] = PREFER;
+                b[2] = u8::from(unit.is_some());
+                b[3] = unit.unwrap_or(0);
             }
             Request::Status => b[1] = STATUS,
             Request::Destroy => b[1] = DESTROY,
@@ -79,6 +114,11 @@ impl Request {
                 Request::Create { mac, mtu }
             }
             LINK_STATE if b[2] <= 1 => Request::LinkState { up: b[2] == 1 },
+            ROUTE if b[2] == 0 => Request::Route(Routing::Automatic),
+            ROUTE if b[2] == 1 => Request::Route(Routing::Always),
+            ROUTE if b[2] == 2 => Request::Route(Routing::Never),
+            PREFER if b[2] == 0 => Request::Prefer(None),
+            PREFER if b[2] == 1 => Request::Prefer(Some(b[3])),
             STATUS => Request::Status,
             DESTROY => Request::Destroy,
             _ => return Err(BadRequest::Operation),
@@ -200,6 +240,12 @@ mod tests {
             },
             Request::LinkState { up: true },
             Request::LinkState { up: false },
+            Request::Route(Routing::Automatic),
+            Request::Route(Routing::Always),
+            Request::Route(Routing::Never),
+            Request::Prefer(None),
+            Request::Prefer(Some(0)),
+            Request::Prefer(Some(255)),
             Request::Status,
             Request::Destroy,
         ] {
@@ -221,7 +267,7 @@ mod tests {
         assert_eq!(Request::decode(&[0; 16]), Err(BadRequest::Version));
         let mut b = [0; 16];
         b[0] = VERSION;
-        for op in (0..=255).filter(|op| !(1..=5).contains(op)) {
+        for op in (0..=255).filter(|op| !(1..=7).contains(op)) {
             b[1] = op;
             assert_eq!(Request::decode(&b), Err(BadRequest::Operation));
         }
@@ -229,6 +275,15 @@ mod tests {
         b[15] = 1;
         assert_eq!(Request::decode(&b), Err(BadRequest::Padding));
         let mut b = Request::LinkState { up: true }.encode();
+        b[2] = 2;
+        assert_eq!(Request::decode(&b), Err(BadRequest::Operation));
+        let mut b = Request::Route(Routing::Never).encode();
+        b[2] = 3;
+        assert_eq!(Request::decode(&b), Err(BadRequest::Operation));
+        let mut b = Request::Prefer(None).encode();
+        b[3] = 1;
+        assert_eq!(Request::decode(&b), Err(BadRequest::Padding));
+        let mut b = Request::Prefer(Some(1)).encode();
         b[2] = 2;
         assert_eq!(Request::decode(&b), Err(BadRequest::Operation));
     }
