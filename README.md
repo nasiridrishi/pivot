@@ -96,12 +96,11 @@ command to `~/.local/bin`.
 ## How it works
 
 ```mermaid
-flowchart LR
-    app["Pivot.app<br/>SwiftUI menu bar app"] <--> daemon
-    cli["pivot<br/>command line"] <--> daemon
-    daemon["tetherd<br/>runs as you: measures, chooses,<br/>speaks RNDIS"] <--> helper
+flowchart TB
+    front["Pivot.app and the pivot command"] <--> daemon
     phone["Android phone"] <-->|USB| daemon
-    helper["tether-helper<br/>runs as root: interfaces,<br/>routing rank"] <--> mac["macOS networking"]
+    daemon["tetherd, runs as you<br/>measures, chooses, speaks RNDIS"] <--> helper
+    helper["tether-helper, runs as root<br/>interfaces and routing rank"] <--> mac["macOS networking"]
 ```
 
 `tetherd` pings a few public servers through every connection and scores each one on slow replies,
