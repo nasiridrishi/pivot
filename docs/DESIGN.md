@@ -1,5 +1,10 @@
 # How Pivot works
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg">
+  <img src="images/architecture.svg" alt="Inside your Mac, Pivot.app and the pivot command talk over a local socket to tetherd, which runs as you, drives an Android phone with RNDIS over USB and pings public servers on each connection. It sends requests and frames to tether-helper, the only part that runs as root, which owns the feth pair and sets the interface rank in macOS.">
+</picture>
+
 ## When the Mac uses the phone
 
 | Choice | Effect |

@@ -1,0 +1,26 @@
+title: Pivot's processes and their privileges
+subtitle: Only tether-helper runs as root
+title_position: bottom
+direction: LR
+
+groups:
+  - {id: mac,  label: Your Mac,     kind: onprem,         children: [user, root, macos]}
+  - {id: user, label: Runs as you,  kind: generic,        children: [app, cli, daemon]}
+  - {id: root, label: Runs as root, kind: security-group, children: [helper]}
+
+nodes:
+  - {id: app,     icon: "devicon:swift",   label: Pivot.app menu bar}
+  - {id: cli,     icon: "logos:terminal",  label: pivot command}
+  - {id: daemon,  icon: "devicon:rust",    label: tetherd}
+  - {id: helper,  icon: "devicon:rust",    label: tether-helper}
+  - {id: macos,   icon: "devicon:apple",   label: macOS network}
+  - {id: phone,   icon: "devicon:android", label: Android phone}
+  - {id: servers, icon: "flat:globe",      label: Public servers}
+
+edges:
+  - {from: app,    to: daemon,  label: local socket}
+  - {from: cli,    to: daemon,  label: local socket}
+  - {from: daemon, to: helper,  label: "requests, frames"}
+  - {from: helper, to: macos,   label: "feth pair, rank"}
+  - {from: daemon, to: phone,   label: RNDIS over USB}
+  - {from: daemon, to: servers, label: pings on each connection}
