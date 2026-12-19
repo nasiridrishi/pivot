@@ -23,7 +23,7 @@ targets that take turns:
 |---|---|---|
 | Nearby | A public resolver, 8.8.8.8, which answers from wherever is near | 1 |
 | US east, US west, Europe | Hosts that Vultr publishes for measuring delay to its regions | 2 each |
-| Your own | The far end of the Tailscale tunnel that routes a subnet or carries traffic, or the host named under Measure against in the app's settings | 6 |
+| Your own | The far end of the Tailscale tunnel that routes a subnet or carries traffic, or the host named under Your own server in the app's settings | 6 |
 
 A link can be good to a server nearby and poor to another continent, which is why the far
 targets count for more. A target that no link reaches is left out, so a server that goes away
