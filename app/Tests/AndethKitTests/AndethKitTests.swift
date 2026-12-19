@@ -78,3 +78,65 @@ private func status(_ state: String = "connected", links: Int = 1, rx: Int = 0, 
     #expect(Network.tidy(product: "Pixel 8") == "Pixel 8")
     #expect(Network.tidy(product: "USB_Modem") == "USB Modem")
 }
+
+private func link(
+    slowMs: UInt32 = 30, jitterMs: UInt32 = 3, lost: UInt32 = 0, alive: Bool = true
+) -> LinkReport {
+    LinkReport(
+        interface: "en1", primary: false, alive: alive, samples: 150, lost: 30,
+        everyday: Everyday(
+            typicalUs: slowMs * 1000, slowUs: slowMs * 1000, jitterUs: jitterMs * 1000,
+            samples: 120, lost: lost))
+}
+
+private func ratings(_ link: LinkReport) -> [Int?] {
+    Activity.allCases.map { $0.rating(of: link) }
+}
+
+@Test func aGoodConnectionIsGoodForEverything() {
+    // The 30 lost in `samples` are on the user's own target, which must not count.
+    #expect(ratings(link()) == [5, 5, 5, 5])
+}
+
+@Test func eachActivityHasItsOwnNeeds() {
+    #expect(ratings(link(slowMs: 150)) == [4, 2, 5, 4])
+    #expect(ratings(link(jitterMs: 40)) == [5, 2, 5, 3])
+    #expect(ratings(link(lost: 6)) == [3, 2, 3, 3])
+}
+
+@Test func theWorstConnectionStillRatesOne() {
+    #expect(ratings(link(slowMs: 1000, jitterMs: 500, lost: 60)) == [1, 1, 1, 1])
+}
+
+@Test func nothingIsRatedWithoutMeasurements() {
+    #expect(ratings(link(alive: false)) == [nil, nil, nil, nil])
+    var measuring = link()
+    measuring.everyday = nil
+    #expect(ratings(measuring) == [nil, nil, nil, nil])
+}
+
+/// `reports_have_this_form` in tetherd writes the same text.
+@Test func readsWhatTetherdReports() throws {
+    let json = """
+        {"interface":"en1","primary":false,"alive":true,"samples":10,"lost":0,"median_us":1,
+         "slow_us":2,"jitter_us":3,"cost_us":4,
+         "everyday":{"typical_us":5,"slow_us":6,"jitter_us":7,"samples":8,"lost":9}}
+        """
+    let decoder = JSONDecoder()
+    decoder.keyDecodingStrategy = .convertFromSnakeCase
+    let read = try decoder.decode(LinkReport.self, from: Data(json.utf8))
+    #expect(
+        read.everyday == Everyday(typicalUs: 5, slowUs: 6, jitterUs: 7, samples: 8, lost: 9))
+}
+
+@Test func trafficTakesTwoReadings() {
+    var reader = FactsReader(interface: "en0", isPhone: false)
+    #expect(reader.traffic(received: 1000, sent: 100, at: 10) == nil)
+    #expect(reader.traffic(received: 5000, sent: 300, at: 12) == Speed(down: 2000, up: 100))
+    #expect(reader.traffic(received: 0, sent: 0, at: 13) == nil)
+}
+
+@Test func anInterfaceThatIsGoneHasNoFacts() {
+    var reader = FactsReader(interface: "none0", isPhone: false)
+    #expect(reader.read(at: 1) == Facts())
+}

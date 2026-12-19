@@ -32,6 +32,7 @@ public struct LinkReport: Codable, Equatable, Sendable, Identifiable {
     public var jitterUs: UInt32?
     /// Lower is better.
     public var costUs: UInt32?
+    public var everyday: Everyday?
 
     public var id: String { interface }
 }

@@ -30,8 +30,8 @@ public struct Panel: View {
             Divider()
             footer
         }
-        .padding(8)
-        .frame(width: 240)
+        .padding(10)
+        .frame(width: 304)
         .onReceive(
             NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
         ) { _ in
@@ -39,13 +39,14 @@ public struct Panel: View {
         }
         .onDisappear {
             model.panelMessage = nil
-            model.hoveredRow = nil
+            model.pointerLeft()
         }
     }
 
     @ViewBuilder
     private func connections(_ status: Status) -> some View {
         if let monitor = status.monitor, !monitor.links.isEmpty {
+            ActivityHeader()
             ForEach(monitor.links) { link in
                 ConnectionRow(model: model, link: link, monitor: monitor)
             }
@@ -53,7 +54,6 @@ public struct Panel: View {
             Row(
                 model: model,
                 id: "",
-                isBusy: false,
                 help: "Pivot keeps you on the steadiest connection",
                 action: model.toggleAutomatic
             ) {
@@ -66,7 +66,7 @@ public struct Panel: View {
             }
         } else {
             Text(model.primary?.name ?? "No connection")
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 4)
         }
     }
@@ -92,7 +92,7 @@ public struct Panel: View {
             .accessibilityLabel("Quit")
         }
         .buttonStyle(.borderless)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
     }
 
     private func problem(_ status: Status) -> String? {
@@ -119,34 +119,104 @@ private struct ConnectionRow: View {
         Row(
             model: model,
             id: link.interface,
-            isBusy: model.pendingSwitch == link.interface,
-            help: Advice.detail(link),
             action: { if !link.primary { model.switchTo(link.interface) } }
         ) {
-            Text(model.name(of: link.interface)).lineLimit(1)
-            Spacer()
-            if monitor.recommendation?.interface == link.interface {
-                Image(systemName: "star.fill")
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("Steadier")
-            }
-            if link.primary {
-                Image(systemName: "checkmark").accessibilityLabel("In use")
+            ActivityColumns {
+                Text(model.name(of: link.interface)).lineLimit(1)
+            } column: { activity in
+                if let rating = activity.rating(of: link) { Dots(rating: rating) }
+            } mark: {
+                mark
             }
         }
         .background(Belt(score: Advice.score(of: link), length: Advice.length(of: link)))
+        .background {
+            if model.hoveredRow == link.interface, let facts = model.facts {
+                DetailsAnchor(
+                    details: Details(
+                        link: link, name: model.name(of: link.interface), facts: facts))
+            }
+        }
         .accessibilityValue(Advice.detail(link))
         .disabled(!link.alive || model.pendingSwitch != nil)
     }
+
+    @ViewBuilder
+    private var mark: some View {
+        if model.pendingSwitch == link.interface {
+            ProgressView().controlSize(.small)
+        } else if link.primary {
+            Image(systemName: "checkmark").accessibilityLabel("In use")
+        } else if monitor.recommendation?.interface == link.interface {
+            Image(systemName: "star.fill")
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Steadier")
+        }
+    }
 }
+
+/// The icons above the dots.
+private struct ActivityHeader: View {
+    var body: some View {
+        ActivityColumns {
+            EmptyView()
+        } column: { activity in
+            Image(systemName: activity.symbol)
+                .font(.system(size: 14))
+                .foregroundStyle(.secondary)
+                .help(activity.title)
+        } mark: {
+            EmptyView()
+        }
+        .padding(.horizontal, 8)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The columns that the header and the rows share. Their widths are fixed, so that the dots
+/// stay under their icon whatever the name and the mark are.
+private struct ActivityColumns<Name: View, Column: View, Mark: View>: View {
+    @ViewBuilder let name: Name
+    @ViewBuilder let column: (Activity) -> Column
+    @ViewBuilder let mark: Mark
+
+    var body: some View {
+        HStack(spacing: 6) {
+            name
+            Spacer(minLength: 0)
+            ForEach(Activity.allCases, id: \.self) { activity in
+                ZStack { column(activity) }.frame(width: 28)
+            }
+            ZStack { mark }.frame(width: 16)
+        }
+    }
+}
+
+struct Dots: View {
+    /// From 1 to 5.
+    let rating: Int
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(1...5, id: \.self) { place in
+                Circle()
+                    .fill(Color.primary.opacity(place <= rating ? 0.7 : 0.18))
+                    .frame(width: 4, height: 4)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// As round as the rows of the system's own menus.
+private let rowShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
 /// One line of the list, lit while the pointer is over it.
 private struct Row<Content: View>: View {
     let model: Model
     /// The interface, or "" for the automatic row.
     let id: String
-    let isBusy: Bool
-    let help: String
+    var help = ""
     let action: () -> Void
     @ViewBuilder let content: Content
 
@@ -154,21 +224,20 @@ private struct Row<Content: View>: View {
         Button(action: action) {
             HStack(spacing: 8) {
                 content
-                if isBusy { ProgressView().controlSize(.small) }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .contentShape(Rectangle())
             .background(
                 model.hoveredRow == id ? Color.primary.opacity(0.08) : .clear,
-                in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                in: rowShape)
         }
         .buttonStyle(.plain)
         .onHover { inside in
             if inside {
-                model.hoveredRow = id
+                model.pointer(entered: id)
             } else if model.hoveredRow == id {
-                model.hoveredRow = nil
+                model.pointerLeft()
             }
         }
         .help(help)
@@ -188,7 +257,7 @@ private struct Belt: View {
         GeometryReader { row in
             if let score {
                 let tint = Color(hue: 0.33 * score, saturation: 0.85, brightness: 0.9)
-                let pane = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                let pane = rowShape
                 pane.fill(tint.opacity(0.11))
                     .overlay(
                         pane.strokeBorder(
@@ -198,7 +267,7 @@ private struct Belt: View {
                             lineWidth: 1)
                     )
                     .overlay(pane.strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-                    .frame(width: max(row.size.width * length, 14))
+                    .frame(width: max(row.size.width * length, 22))
             }
         }
         .accessibilityHidden(true)
@@ -217,7 +286,7 @@ private struct Notice: View {
                 .foregroundStyle(isWarning ? Color.orange : .secondary)
         }
         .font(.callout)
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
     }
 }
 
@@ -232,7 +301,7 @@ private struct Unavailable: View {
             Spacer()
             Button(button, action: action)
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 8)
     }
 }
 
@@ -258,12 +327,15 @@ enum Advice {
         return min(Double(link.slowUs ?? 0) / full, 1)
     }
 
-    /// The numbers behind the belt, for the row's tooltip.
+    /// The numbers behind the belt and the dots, for those who hear the row.
     static func detail(_ link: LinkReport) -> String {
         guard link.alive else { return "Not answering" }
         guard let typical = link.medianUs, let slow = link.slowUs else { return "Measuring" }
         let lost = link.lost > 0 ? ", \(link.lost) of \(link.samples) lost" : ""
-        return "\(ms(typical))–\(ms(slow)) ms\(lost)"
+        let ratings = Activity.allCases.compactMap { activity in
+            activity.rating(of: link).map { "\(activity.title): \($0) of 5" }
+        }
+        return (["\(ms(typical))–\(ms(slow)) ms\(lost)"] + ratings).joined(separator: "\n")
     }
 
     static func problem(_ error: String) -> String {
@@ -272,8 +344,28 @@ enum Advice {
             : "macOS didn’t accept the switch. Diagnostics in Settings has the reason."
     }
 
-    private static func ms(_ microseconds: UInt32) -> String {
+    static func ms(_ microseconds: UInt32) -> String {
         String((microseconds + 999) / 1000)
+    }
+}
+
+extension Activity {
+    var title: String {
+        switch self {
+        case .browsing: "Browsing"
+        case .gaming: "Gaming"
+        case .streaming: "Streaming"
+        case .calls: "Video calls"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .browsing: "macwindow.and.cursorarrow"
+        case .gaming: "gamecontroller"
+        case .streaming: "play.rectangle"
+        case .calls: "person.crop.rectangle"
+        }
     }
 }
 

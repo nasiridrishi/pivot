@@ -27,7 +27,9 @@ public final class Model {
     /// The connection a click asked for, until macOS uses it.
     var pendingSwitch: String?
     /// The view's own state cannot hold this: its macro needs Xcode, and this builds without.
-    var hoveredRow: String?
+    private(set) var hoveredRow: String?
+    /// What macOS says of the connection whose card is open, or nil when none is.
+    private(set) var facts: Facts?
     /// Each shows only in the window whose control caused it.
     var panelMessage: String?
     var settingsMessage: String?
@@ -54,6 +56,7 @@ public final class Model {
     @ObservationIgnored private var announced: Recommendation?
     /// The connection macOS was last seen using, to tell a switch tetherd made by itself.
     @ObservationIgnored private var inUse: String?
+    @ObservationIgnored private var reading: Task<Void, Never>?
 
     public init(client: Client = Client()) {
         self.client = client
@@ -119,6 +122,30 @@ public final class Model {
     func saveHost() {
         let host = hostDraft.trimmingCharacters(in: .whitespaces)
         run(.setImportantHost(host.isEmpty ? nil : host)) { self.showHost() }
+    }
+
+    /// `row` is an interface, or "" for the automatic row.
+    func pointer(entered row: String) {
+        pointerLeft()
+        hoveredRow = row
+        guard !row.isEmpty else { return }
+        reading = Task {
+            var reader = FactsReader(interface: row, isPhone: row == status?.interface)
+            // The first reading comes before the wait, so that the card opens with the traffic.
+            _ = reader.read(at: ProcessInfo.processInfo.systemUptime)
+            var wait = Duration.milliseconds(500)
+            while (try? await Task.sleep(for: wait)) != nil {
+                facts = reader.read(at: ProcessInfo.processInfo.systemUptime)
+                wait = .seconds(1)
+            }
+        }
+    }
+
+    func pointerLeft() {
+        reading?.cancel()
+        reading = nil
+        hoveredRow = nil
+        facts = nil
     }
 
     func switchTo(_ interface: String) {

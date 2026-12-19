@@ -137,6 +137,39 @@ pub struct LinkReport {
     pub jitter_us: Option<u32>,
     /// Lower is better.
     pub cost_us: Option<u32>,
+    #[serde(default)]
+    pub everyday: Option<Everyday>,
+}
+
+/// How a link does for what most people use the internet for. The user's own target is left
+/// out: it may answer on one link only, which says nothing about the rest of the internet.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Everyday {
+    /// The times are to the near target, as the servers of games, calls and films are mostly
+    /// near.
+    pub typical_us: u32,
+    pub slow_us: u32,
+    pub jitter_us: u32,
+    /// Over the near and the far targets, because one target alone has too few samples to
+    /// tell one percent of loss from three.
+    pub samples: u32,
+    pub lost: u32,
+}
+
+impl Everyday {
+    fn new(near: &LinkReport, far: &[&LinkReport]) -> Option<Self> {
+        if near.samples < FEW {
+            return None;
+        }
+        let all = || far.iter().copied().chain([near]);
+        Some(Self {
+            typical_us: near.median_us?,
+            slow_us: near.slow_us?,
+            jitter_us: near.jitter_us?,
+            samples: all().map(|part| part.samples).sum(),
+            lost: all().map(|part| part.lost).sum(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +233,7 @@ impl Samples {
             slow_us,
             jitter_us,
             cost_us,
+            everyday: None,
         }
     }
 }
@@ -235,6 +269,7 @@ fn combine(interface: &str, primary: bool, alive: bool, parts: &[(u32, LinkRepor
         cost_us: known
             .then(|| weighted(&|part| Some(part.cost_us.unwrap_or(UNREACHED_US))))
             .flatten(),
+        everyday: None,
     }
 }
 
@@ -536,7 +571,20 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
                         (aim.kind.weight(), samples.report(name, primary, alive))
                     })
                     .collect();
-                combine(name, primary, alive, &parts)
+                let of = |wanted: &dyn Fn(&Aim) -> bool| -> Vec<&LinkReport> {
+                    let pairs = reached.iter().zip(&parts);
+                    pairs
+                        .filter(|(aim, _)| wanted(aim))
+                        .map(|(_, (_, part))| part)
+                        .collect()
+                };
+                // By address, because the near target may also be the one the user chose.
+                let near = of(&|aim| aim.address == ANCHORS[0]);
+                let far = of(&|aim| aim.kind == TargetKind::Far);
+                LinkReport {
+                    everyday: near.first().and_then(|near| Everyday::new(near, &far)),
+                    ..combine(name, primary, alive, &parts)
+                }
             })
             .collect();
         reports.sort_by(|a, b| a.interface.cmp(&b.interface));
@@ -1034,6 +1082,58 @@ mod tests {
         assert_eq!(r.cost_us, Some((40_000 + 2 * UNREACHED_US) / 3));
         assert_eq!(r.slow_us, Some(40_000));
         assert_eq!(combine("en0", true, true, &[]).cost_us, None);
+    }
+
+    #[test]
+    fn everyday_use_takes_delay_from_near_and_loss_from_near_and_far() {
+        let part = |values: &[Option<u32>]| link("en1", false, values);
+        let near = part(&[Some(40_000); 10]);
+        let mut spotty = [Some(300_000); 10];
+        spotty[4] = None;
+        let far = part(&spotty);
+        assert_eq!(
+            Everyday::new(&near, &[&far]),
+            Some(Everyday {
+                typical_us: 40_000,
+                slow_us: 40_000,
+                jitter_us: 0,
+                samples: 20,
+                lost: 1,
+            })
+        );
+        assert_eq!(Everyday::new(&part(&[Some(40_000); 3]), &[&far]), None);
+        assert_eq!(Everyday::new(&part(&[None; 10]), &[&far]), None);
+    }
+
+    /// `readsWhatTetherdReports` in the app reads the same text.
+    #[test]
+    fn reports_have_this_form() {
+        let report = LinkReport {
+            interface: "en1".into(),
+            primary: false,
+            alive: true,
+            samples: 10,
+            lost: 0,
+            median_us: Some(1),
+            slow_us: Some(2),
+            jitter_us: Some(3),
+            cost_us: Some(4),
+            everyday: Some(Everyday {
+                typical_us: 5,
+                slow_us: 6,
+                jitter_us: 7,
+                samples: 8,
+                lost: 9,
+            }),
+        };
+        assert_eq!(
+            serde_json::to_string(&report).unwrap(),
+            concat!(
+                r#"{"interface":"en1","primary":false,"alive":true,"samples":10,"lost":0,"#,
+                r#""median_us":1,"slow_us":2,"jitter_us":3,"cost_us":4,"#,
+                r#""everyday":{"typical_us":5,"slow_us":6,"jitter_us":7,"samples":8,"lost":9}}"#
+            )
+        );
     }
 
     #[test]

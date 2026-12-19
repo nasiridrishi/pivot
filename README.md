@@ -12,7 +12,7 @@ Tested on one Apple Silicon Mac with one phone, a Galaxy S23 Ultra.
 
 ## Build
 
-Needs an Apple Silicon Mac, Rust 1.88 or later and the Xcode Command Line Tools.
+Needs an Apple Silicon Mac, Rust 1.88 or later and the Xcode Command Line Tools 26 or later.
 
 ```
 cargo build --release
@@ -43,7 +43,9 @@ bar app goes to `~/Applications`. To remove everything, settings and logs includ
 ## Use
 
 Click the menu bar icon. Each connection has a belt: the shorter and greener, the lower its
-delay. Click a connection to switch to it, or Automatic to let Pivot keep choosing.
+delay. The dots rate it from 1 to 5 for browsing, gaming, streaming and video calls. Click a
+connection to switch to it, or Automatic to let Pivot keep choosing. Keep the pointer on a
+connection for half a second to see its ping, traffic and link speed.
 
 | Command | Purpose |
 |---|---|

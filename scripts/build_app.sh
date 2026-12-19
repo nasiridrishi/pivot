@@ -11,6 +11,10 @@ bundle=target/release/Pivot.app
 
 mkdir -p "$bundle/Contents/MacOS"
 install -m 755 "$binaries/Andeth" "$bundle/Contents/MacOS/Pivot"
+# SwiftPM records the oldest system it builds for as the SDK too, and macOS draws the windows of
+# an app with an old SDK in the old style, without glass. 14.0 is the minimum in Package.swift.
+vtool -set-build-version macos 14.0 "$(xcrun --show-sdk-version)" -replace \
+    -output "$bundle/Contents/MacOS/Pivot" "$bundle/Contents/MacOS/Pivot"
 cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

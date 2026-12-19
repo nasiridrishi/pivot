@@ -52,6 +52,29 @@ delay, and marks the one in use. A click on a connection switches to it, and Aut
 speed in the menu bar and notifications. It talks
 only to `tetherd`, has no rights of its own, and is not needed for tethering.
 
+A card with the details of a connection opens after the pointer has been on it for half a second.
+Its ping, jitter and loss are the ones behind the dots, and "All servers" is the delay behind the
+belt. Downloading and Uploading are what the Mac is moving over that connection at the time, and
+Link speed is the rate of the cable or the radio. Neither says how fast the internet behind it
+is. The card has a window of its own that ignores the pointer, so that it never takes a click
+meant for a connection.
+
+The dots rate each connection from 1 to 5 for four uses. The worst of the measurements that
+matter to a use decides its rating. A 5 needs all of these, and the steps down to 1 are in
+`Activity.swift`:
+
+| Use | Slow replies | Change between replies | Lost |
+|---|---|---|---|
+| Browsing | 100 ms | any | 1% |
+| Gaming | 40 ms | 8 ms | 0.5% |
+| Streaming | 200 ms | any | 2% |
+| Video calls | 100 ms | 20 ms | 1% |
+
+These limits are Pivot's own choices. The delays are to the nearby target, and the loss is over
+the nearby and the far ones. Your own target is left out, because it may answer on one
+connection only. The belt and the recommendation do count it, so they can disagree with the
+dots. Speed is not measured, so a steady but slow connection can rate too high for streaming.
+
 ## How the privileges are split
 
 - **`tetherd`** runs as you. It opens the phone, runs the RNDIS session and moves frames. It has
