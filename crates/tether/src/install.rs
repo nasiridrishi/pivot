@@ -136,7 +136,7 @@ pub fn install(args: &Args) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
 
-    for name in ["tether", "tetherd", "tether-helper"] {
+    for name in [COMMAND, "tetherd", "tether-helper"] {
         if !here.join(name).is_file() {
             bail!(
                 "{} is missing; run `cargo build`",
