@@ -2,7 +2,8 @@ import AndethKit
 import AppKit
 import SwiftUI
 
-/// A list of connections, like the Wi-Fi menu: a click on one makes the Mac use it.
+/// A list of connections, like the Wi-Fi menu: a click on one makes the Mac use it, unless
+/// Pivot is choosing by itself.
 public struct Panel: View {
     @Bindable var model: Model
     @Environment(\.openSettings) private var openSettings
@@ -106,7 +107,8 @@ private struct ConnectionRow: View {
         Row(
             model: model,
             id: link.interface,
-            action: { if !link.primary { model.switchTo(link.interface) } }
+            action: model.choosesAutomatically
+                ? nil : { if !link.primary { model.switchTo(link.interface) } }
         ) {
             ActivityColumns {
                 ConnectionIcon(
@@ -309,7 +311,7 @@ private struct AutomaticButton: View {
         }
         .help(
             model.choosesAutomatically
-                ? "Automatic is on. Pivot keeps you on the steadiest connection."
+                ? "Automatic is on. Pivot keeps you on the steadiest connection. Click to choose one yourself."
                 : "Automatic is off. Click to let Pivot keep you on the steadiest connection.")
         .accessibilityLabel("Automatic")
         .accessibilityValue(model.choosesAutomatically ? "On" : "Off")
@@ -365,20 +367,22 @@ private struct Row<Content: View>: View {
     let model: Model
     /// The interface.
     let id: String
-    let action: () -> Void
+    /// Nil for a row that cannot be clicked. A disabled button would be dimmed as well, like a
+    /// connection that does not answer.
+    let action: (() -> Void)?
     @ViewBuilder let content: Content
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
-        Button(action: action) {
-            content
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .contentShape(Rectangle())
-                .background(
-                    model.hoveredRow == id ? Color.primary.opacity(0.08) : .clear,
-                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        Group {
+            if let action {
+                Button(action: action) { line }.buttonStyle(.plain)
+            } else {
+                line
+                    .opacity(isEnabled ? 1 : 0.5)
+                    .accessibilityElement(children: .combine)
+            }
         }
-        .buttonStyle(.plain)
         .onHover { inside in
             if inside {
                 model.pointer(entered: id)
@@ -390,6 +394,16 @@ private struct Row<Content: View>: View {
         .onDisappear {
             if model.hoveredRow == id { model.pointerLeft() }
         }
+    }
+
+    private var line: some View {
+        content
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+            .background(
+                model.hoveredRow == id ? Color.primary.opacity(0.08) : .clear,
+                in: RoundedRectangle(cornerRadius: 11, style: .continuous))
     }
 }
 

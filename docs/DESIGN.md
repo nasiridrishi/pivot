@@ -44,19 +44,21 @@ choices.
 
 `pivot switch best`, or the wand in the menu bar app, makes `tetherd` switch to what it
 would recommend without being asked; the phone is left out while it is set to `never`.
-Choosing a connection by hand ends that. `pivot switch <interface>` and the menu bar app put
-the chosen interface first: the phone through `always` above, Ethernet or Wi-Fi through a rank the helper holds on
-`en` plus a unit number, which ends with the helper's connection like the phone's rank.
+`pivot switch <interface>` ends that. The menu bar app takes no clicks on a connection until the
+wand is turned off. Both put the chosen interface first: the phone through `always` above, Ethernet
+or Wi-Fi through a rank the helper holds on `en` plus a unit number, which ends with the helper's
+connection like the phone's rank.
 Speed is not measured.
 
 ## Menu bar app
 
 `Pivot.app` lists the connections, each as an icon of what it runs over, coloured from green to
 red by its delay. A light runs around the one in use, only while the panel is open, and stands
-still as a plain ring under macOS's Reduce Motion. A click on a connection switches to it, and the
-wand above them, coloured while it is on, lets `tetherd` choose. Its settings cover the phone's
-link and routing choice, opening at login, speed in the menu bar and notifications. It talks only
-to `tetherd`, has no rights of its own, and is not needed for tethering.
+still as a plain ring under macOS's Reduce Motion. The wand above
+them, coloured while it is on, lets `tetherd` choose; while it is off, a click on a connection
+switches to it. Its settings cover the phone's link and routing choice, opening at login, speed in
+the menu bar and notifications. It talks only to `tetherd`, has no rights of its own, and is not
+needed for tethering.
 
 A connection that has stopped answering is left out, unless it is the one in use: then it stays,
 dimmed, because it is why nothing loads.
