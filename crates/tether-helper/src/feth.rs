@@ -156,9 +156,33 @@ pub fn observe(name: &str) -> Option<Observed> {
 }
 
 fn mac_of(name: &str) -> Option<[u8; 6]> {
+    // SAFETY: an AF_LINK address is a sockaddr_dl, whose data holds the name and then the
+    // address.
+    find_address(name, libc::AF_LINK, |address| unsafe {
+        let dl = address.cast::<libc::sockaddr_dl>();
+        if (*dl).sdl_alen != 6 {
+            return None;
+        }
+        let start = (&raw const (*dl).sdl_data)
+            .cast::<u8>()
+            .add(usize::from((*dl).sdl_nlen));
+        Some(start.cast::<[u8; 6]>().read_unaligned())
+    })
+}
+
+pub fn has_ipv4(name: &str) -> bool {
+    find_address(name, libc::AF_INET, |_| Some(())).is_some()
+}
+
+/// What `read` makes of the first address of this family on the interface that it accepts.
+fn find_address<T>(
+    name: &str,
+    family: libc::c_int,
+    read: impl Fn(*const libc::sockaddr) -> Option<T>,
+) -> Option<T> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills `list`, which is walked once and freed once. An AF_LINK address
-    // is a sockaddr_dl, whose data holds the name and then the address.
+    // SAFETY: getifaddrs fills `list`, which is walked once and freed once. `read` gets only
+    // live addresses, and what it returns does not point into the list.
     unsafe {
         if libc::getifaddrs(&mut list) != 0 {
             return None;
@@ -169,14 +193,11 @@ fn mac_of(name: &str) -> Option<[u8; 6]> {
             let same = CStr::from_ptr(entry.ifa_name).to_bytes() == name.as_bytes();
             if same
                 && let Some(address) = entry.ifa_addr.as_ref()
-                && i32::from(address.sa_family) == libc::AF_LINK
+                && i32::from(address.sa_family) == family
             {
-                let dl = entry.ifa_addr.cast::<libc::sockaddr_dl>();
-                if (*dl).sdl_alen == 6 {
-                    let start = (&raw const (*dl).sdl_data)
-                        .cast::<u8>()
-                        .add(usize::from((*dl).sdl_nlen));
-                    found = Some(start.cast::<[u8; 6]>().read_unaligned());
+                found = read(entry.ifa_addr);
+                if found.is_some() {
+                    break;
                 }
             }
             at = entry.ifa_next;
@@ -196,5 +217,16 @@ impl Drop for Feth {
             Ok(()) => log!("destroyed", interface = self.name),
             Err(e) => log!("DESTROY FAILED", interface = self.name, error = e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_interface_with_an_address_has_one() {
+        assert!(has_ipv4("lo0"));
+        assert!(!has_ipv4("feth999"));
     }
 }

@@ -152,6 +152,9 @@ fn serve(client: &UnixStream, dhcp: Dhcp, guardian: &OwnedFd) -> io::Result<()> 
     let mut session = Session::default();
     let mut bytes = [0; REQUEST_LEN];
     while !stopping(guardian) {
+        if let Some(link) = &mut session.link {
+            link.keep_dhcp();
+        }
         if !readable(client.as_raw_fd())? {
             continue;
         }

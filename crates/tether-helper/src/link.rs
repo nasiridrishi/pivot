@@ -28,6 +28,11 @@ const DHCP_RETRY: Duration = Duration::from_millis(200);
 /// How long a service that is going to run takes to appear, with margin.
 const DHCP_SETTLE: Duration = Duration::from_secs(1);
 
+/// How often to check that the service is still there.
+const DHCP_CHECK: Duration = Duration::from_secs(5);
+/// The longest wait between requests that bring no service back.
+const DHCP_LAST_CHECK: Duration = Duration::from_secs(60);
+
 pub enum CreateError {
     System(io::Error),
     Dhcp(io::Error),
@@ -56,6 +61,38 @@ pub struct Link {
     visible: Feth,
     _record: SavedRecord,
     dhcp: Dhcp,
+    up: bool,
+    watch: Watch,
+}
+
+/// When to look whether the DHCP service is still there. macOS can end it while the link is up:
+/// it was seen to when a virtual machine added a network.
+struct Watch {
+    due: Instant,
+    pause: Duration,
+}
+
+impl Watch {
+    fn new(now: Instant) -> Self {
+        Self {
+            due: now + DHCP_CHECK,
+            pause: DHCP_CHECK,
+        }
+    }
+
+    /// Asks for a service if there is none, less and less often while that does not help.
+    fn check(&mut self, now: Instant, is_served: impl FnOnce() -> bool, ask: impl FnOnce()) {
+        if now < self.due {
+            return;
+        }
+        if is_served() {
+            self.pause = DHCP_CHECK;
+        } else {
+            ask();
+            self.pause = (self.pause * 2).min(DHCP_LAST_CHECK);
+        }
+        self.due = now + self.pause;
+    }
 }
 
 /// Removes the record when the interfaces it lists are gone.
@@ -119,6 +156,8 @@ impl Link {
             visible,
             _record: saved,
             dhcp,
+            up: true,
+            watch: Watch::new(Instant::now()),
         };
         if dhcp == Dhcp::Ipconfig {
             let started = Instant::now();
@@ -147,8 +186,30 @@ impl Link {
         self.relay.counters()
     }
 
-    pub fn set_up(&self, up: bool) -> io::Result<()> {
-        self.visible.set_up(up)
+    pub fn set_up(&mut self, up: bool) -> io::Result<()> {
+        self.visible.set_up(up)?;
+        self.up = up;
+        Ok(())
+    }
+
+    /// To be called often. Gets the interface its DHCP service back if macOS has ended it.
+    pub fn keep_dhcp(&mut self) {
+        if self.dhcp != Dhcp::Ipconfig || !self.up {
+            return;
+        }
+        let name = &self.visible.name;
+        self.watch.check(
+            Instant::now(),
+            // Looking for the address first avoids starting a process at every check. A service
+            // that cannot be looked up is taken to be there, so as not to disturb it.
+            || feth::has_ipv4(name) || has_ipv4_service(name).unwrap_or(true),
+            || {
+                log!("dhcp service is gone", interface = name);
+                if let Err(e) = ipconfig(name, "DHCP") {
+                    log!("dhcp not requested", interface = name, error = e);
+                }
+            },
+        );
     }
 
     pub fn set_routing(&mut self, routing: Routing) -> io::Result<()> {
@@ -271,6 +332,47 @@ mod tests {
     use super::*;
 
     const PAUSE: Duration = Duration::from_millis(1);
+
+    /// Checks every second for `seconds`, and returns the seconds at which it asked.
+    fn asked(
+        watch: &mut Watch,
+        start: Instant,
+        seconds: std::ops::Range<u64>,
+        is_served: bool,
+    ) -> Vec<u64> {
+        let mut asked = Vec::new();
+        for second in seconds {
+            let now = start + Duration::from_secs(second);
+            watch.check(now, || is_served, || asked.push(second));
+        }
+        asked
+    }
+
+    #[test]
+    fn a_service_that_is_there_is_left_alone() {
+        let start = Instant::now();
+        let mut watch = Watch::new(start);
+        assert!(asked(&mut watch, start, 0..1000, true).is_empty());
+    }
+
+    #[test]
+    fn a_lost_service_is_asked_for_less_and_less_often() {
+        let start = Instant::now();
+        let mut watch = Watch::new(start);
+        let times = asked(&mut watch, start, 0..260, false);
+        assert_eq!(times, [5, 15, 35, 75, 135, 195, 255]);
+    }
+
+    #[test]
+    fn a_service_that_came_back_is_checked_often_again() {
+        let start = Instant::now();
+        let mut watch = Watch::new(start);
+        asked(&mut watch, start, 0..100, false);
+        assert!(asked(&mut watch, start, 100..200, true).is_empty());
+        let times = asked(&mut watch, start, 200..210, false);
+        assert_eq!(times.len(), 1);
+        assert!(times[0] < 205);
+    }
 
     #[test]
     fn retry_stops_at_the_first_success() {

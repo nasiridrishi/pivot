@@ -121,6 +121,8 @@ matches its own record, or that are the mutual peer of one that does.
   sending a media-disconnect message.
 - macOS sometimes drops the first DHCP request on a new interface. The helper checks and asks
   again, which costs a second or two.
+- macOS can also end DHCP on the phone's interface later, while the link is up. It did so as
+  Parallels added a virtual network. The helper checks every five seconds and asks again.
 - Logs are not rotated.
 - No licence has been chosen.
 
