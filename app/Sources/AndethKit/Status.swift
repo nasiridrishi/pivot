@@ -53,6 +53,10 @@ public struct Monitor: Codable, Equatable, Sendable {
     public var recommendation: Recommendation?
     public var preferred: String?
     public var preferenceError: String?
+
+    /// The links to list: those that answer, and the one in use even when it does not, since
+    /// that is then why nothing loads.
+    public var shown: [LinkReport] { links.filter { $0.alive || $0.primary } }
 }
 
 public struct Counters: Codable, Equatable, Sendable {

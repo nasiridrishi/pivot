@@ -45,9 +45,9 @@ public struct Panel: View {
 
     @ViewBuilder
     private func connections(_ status: Status) -> some View {
-        if let monitor = status.monitor, !monitor.links.isEmpty {
+        if let monitor = status.monitor, !monitor.shown.isEmpty {
             ActivityHeader(model: model)
-            ForEach(monitor.links) { link in
+            ForEach(monitor.shown) { link in
                 ConnectionRow(model: model, link: link, monitor: monitor)
             }
         } else {
@@ -295,6 +295,10 @@ private struct Row<Content: View>: View {
             } else if model.hoveredRow == id {
                 model.pointerLeft()
             }
+        }
+        // A row that goes away under the pointer gets no hover event.
+        .onDisappear {
+            if model.hoveredRow == id { model.pointerLeft() }
         }
     }
 }

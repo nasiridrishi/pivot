@@ -52,6 +52,9 @@ above them, coloured while it is on, lets `tetherd` choose. Its settings cover t
 and routing choice, opening at login, speed in the menu bar and notifications. It talks only to
 `tetherd`, has no rights of its own, and is not needed for tethering.
 
+A connection that has stopped answering is left out, unless it is the one in use: then it stays,
+dimmed, because it is why nothing loads.
+
 A card with the details of a connection opens after the pointer has been on it for half a second.
 Its ping, jitter and loss are the ones behind the dots, and "All servers" is the delay behind the
 colour. Downloading and Uploading are what the Mac is moving over that connection at the time, and

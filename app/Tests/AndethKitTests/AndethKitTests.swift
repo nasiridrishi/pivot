@@ -147,3 +147,16 @@ private func ratings(_ link: LinkReport) -> [Int?] {
     #expect(Medium(type: "Ethernet", name: "iPhone USB") == .phone)
     #expect(Medium(type: nil, name: "en9") == .cable)
 }
+
+@Test func listsLinksThatAnswerAndTheOneInUse() {
+    var inUse = link()
+    inUse.primary = true
+    var silentInUse = link(alive: false)
+    silentInUse.primary = true
+    func shown(_ links: [LinkReport]) -> [LinkReport] {
+        Monitor(target: .init(kind: "near", address: "8.8.8.8"), links: links).shown
+    }
+    #expect(shown([inUse, link(), link(alive: false)]) == [inUse, link()])
+    #expect(shown([silentInUse, link()]) == [silentInUse, link()])
+    #expect(shown([link(alive: false)]).isEmpty)
+}
