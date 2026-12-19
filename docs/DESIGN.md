@@ -52,10 +52,11 @@ Speed is not measured.
 ## Menu bar app
 
 `Pivot.app` lists the connections, each as an icon of what it runs over, coloured from green to
-red by its delay, and marks the one in use. A click on a connection switches to it, and the wand
-above them, coloured while it is on, lets `tetherd` choose. Its settings cover the phone's link
-and routing choice, opening at login, speed in the menu bar and notifications. It talks only to
-`tetherd`, has no rights of its own, and is not needed for tethering.
+red by its delay. A light runs around the one in use, only while the panel is open, and stands
+still as a plain ring under macOS's Reduce Motion. A click on a connection switches to it, and the
+wand above them, coloured while it is on, lets `tetherd` choose. Its settings cover the phone's
+link and routing choice, opening at login, speed in the menu bar and notifications. It talks only
+to `tetherd`, has no rights of its own, and is not needed for tethering.
 
 A connection that has stopped answering is left out, unless it is the one in use: then it stays,
 dimmed, because it is why nothing loads.

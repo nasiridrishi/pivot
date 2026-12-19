@@ -32,6 +32,7 @@ public struct Panel: View {
         }
         .padding(10)
         .frame(width: 240)
+        .background { WindowVisibility { model.panelIsVisible = $0 } }
         .onReceive(
             NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
         ) { _ in
@@ -110,9 +111,11 @@ private struct ConnectionRow: View {
             ActivityColumns {
                 ConnectionIcon(
                     symbol: model.medium(of: link.interface).symbol,
-                    score: Advice.score(of: link)
+                    score: Advice.score(of: link),
+                    inUse: link.primary,
+                    moves: model.panelIsVisible
                 )
-                .accessibilityLabel(model.name(of: link.interface))
+                .accessibilityLabel(model.name(of: link.interface) + (link.primary ? ", in use" : ""))
             } column: { activity in
                 if let rating = activity.rating(of: link) { Dots(rating: rating) }
             } mark: {
@@ -135,8 +138,6 @@ private struct ConnectionRow: View {
     private var mark: some View {
         if model.pendingSwitch == link.interface {
             ProgressView().controlSize(.small)
-        } else if link.primary {
-            Image(systemName: "checkmark").accessibilityLabel("In use")
         } else if monitor.recommendation?.interface == link.interface {
             Image(systemName: "star.fill")
                 .foregroundStyle(.secondary)
@@ -145,12 +146,14 @@ private struct ConnectionRow: View {
     }
 }
 
-/// What a connection runs over, from green to red by its delay. The colour is not the only sign
-/// of it: the card has the numbers.
+/// What a connection runs over, from green to red by its delay, with a ring around the one in
+/// use. The colour is not the only sign of the delay: the card has the numbers.
 private struct ConnectionIcon: View {
     let symbol: String
     /// From 0 for the worst to 1 for the best, or nil when there is nothing to show.
     let score: Double?
+    let inUse: Bool
+    let moves: Bool
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -158,6 +161,7 @@ private struct ConnectionIcon: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(color)
             .frame(width: 20)
+            .background { if inUse { Ring(moves: moves) } }
     }
 
     private var color: Color {
@@ -166,6 +170,92 @@ private struct ConnectionIcon: View {
         return Color(
             hue: 0.33 * score, saturation: scheme == .dark ? 0.75 : 0.9,
             brightness: scheme == .dark ? 0.85 : 0.6)
+    }
+}
+
+/// A light that runs around the connection in use. It stands still as a plain ring while the row
+/// is disabled, and for those who asked macOS for less motion.
+private struct Ring: View {
+    let moves: Bool
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if isEnabled && !reduceMotion {
+                TimelineView(.animation(paused: !moves)) { context in
+                    ZStack {
+                        Circle().stroke(Color.primary.opacity(0.2), lineWidth: Self.width)
+                        Circle()
+                            .stroke(Self.light, lineWidth: Self.width)
+                            .rotationEffect(.degrees(360 * Self.turn(at: context.date)))
+                    }
+                }
+            } else {
+                Circle().stroke(Color.primary.opacity(0.6), lineWidth: Self.width)
+            }
+        }
+        .frame(width: 25, height: 25)
+        .accessibilityHidden(true)
+    }
+
+    /// How far around the light is, from 0 to 1.
+    private static func turn(at date: Date) -> Double {
+        let seconds = 2.4
+        return date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: seconds) / seconds
+    }
+
+    private static let width = 1.8
+    private static let light = AngularGradient(
+        stops: [
+            .init(color: .primary.opacity(0), location: 0.1),
+            .init(color: .primary.opacity(0.5), location: 0.6),
+            .init(color: .primary, location: 0.97),
+            .init(color: .primary.opacity(0), location: 1),
+        ],
+        center: .center)
+}
+
+/// Reports whether the window it is in can be seen. A closed panel may keep its views, and an
+/// animation in them would go on drawing.
+private struct WindowVisibility: NSViewRepresentable {
+    let report: @MainActor (Bool) -> Void
+
+    func makeNSView(context: Context) -> WindowVisibilityView {
+        WindowVisibilityView(report: report)
+    }
+
+    func updateNSView(_ view: WindowVisibilityView, context: Context) {}
+}
+
+private final class WindowVisibilityView: NSView {
+    private let report: @MainActor (Bool) -> Void
+
+    init(report: @escaping @MainActor (Bool) -> Void) {
+        self.report = report
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("not made from a file")
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let (center, name) = (
+            NotificationCenter.default, NSWindow.didChangeOcclusionStateNotification
+        )
+        center.removeObserver(self, name: name, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(check), name: name, object: window)
+        }
+        // SwiftUI is still drawing the panel here, and must not see the model change.
+        Task { check() }
+    }
+
+    @objc private func check() {
+        report(window?.occlusionState.contains(.visible) ?? false)
     }
 }
 

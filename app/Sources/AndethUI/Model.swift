@@ -28,6 +28,8 @@ public final class Model {
     var pendingSwitch: String?
     /// The view's own state cannot hold this: its macro needs Xcode, and this builds without.
     private(set) var hoveredRow: String?
+    /// Whether any of the panel's window can be seen, so that nothing moves in a closed one.
+    var panelIsVisible = false
     /// What macOS says of the connection whose card is open, or nil when none is.
     private(set) var facts: Facts?
     /// Each shows only in the window whose control caused it.
