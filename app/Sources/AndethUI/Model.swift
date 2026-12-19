@@ -124,11 +124,14 @@ public final class Model {
         run(.setImportantHost(host.isEmpty ? nil : host)) { self.showHost() }
     }
 
-    /// `row` is an interface, or "" for the automatic row.
+    /// What `hoveredRow` holds for the wand. No interface has an empty name.
+    static let automaticRow = ""
+
+    /// `row` is an interface or `automaticRow`.
     func pointer(entered row: String) {
         pointerLeft()
         hoveredRow = row
-        guard !row.isEmpty else { return }
+        guard row != Self.automaticRow else { return }
         reading = Task {
             var reader = FactsReader(interface: row, isPhone: row == status?.interface)
             // The first reading comes before the wait, so that the card opens with the traffic.

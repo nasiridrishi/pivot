@@ -46,23 +46,9 @@ public struct Panel: View {
     @ViewBuilder
     private func connections(_ status: Status) -> some View {
         if let monitor = status.monitor, !monitor.links.isEmpty {
-            ActivityHeader()
+            ActivityHeader(model: model)
             ForEach(monitor.links) { link in
                 ConnectionRow(model: model, link: link, monitor: monitor)
-            }
-            Divider()
-            Row(
-                model: model,
-                id: "",
-                help: "Pivot keeps you on the steadiest connection",
-                action: model.toggleAutomatic
-            ) {
-                Image(systemName: "wand.and.stars").foregroundStyle(.secondary)
-                Text("Automatic")
-                Spacer()
-                if model.choosesAutomatically {
-                    Image(systemName: "checkmark").accessibilityLabel("On")
-                }
             }
         } else {
             Text(model.primary?.name ?? "No connection")
@@ -122,17 +108,17 @@ private struct ConnectionRow: View {
             action: { if !link.primary { model.switchTo(link.interface) } }
         ) {
             ActivityColumns {
-                Image(systemName: model.medium(of: link.interface).symbol)
-                    .font(.system(size: 14))
-                    .frame(width: 20)
-                    .accessibilityLabel(model.name(of: link.interface))
+                ConnectionIcon(
+                    symbol: model.medium(of: link.interface).symbol,
+                    score: Advice.score(of: link)
+                )
+                .accessibilityLabel(model.name(of: link.interface))
             } column: { activity in
                 if let rating = activity.rating(of: link) { Dots(rating: rating) }
             } mark: {
                 mark
             }
         }
-        .background(Belt(score: Advice.score(of: link), length: Advice.length(of: link)))
         .background {
             if model.hoveredRow == link.interface, let facts = model.facts {
                 DetailsAnchor(
@@ -159,22 +145,92 @@ private struct ConnectionRow: View {
     }
 }
 
-/// The icons above the dots.
+/// What a connection runs over, from green to red by its delay. The colour is not the only sign
+/// of it: the card has the numbers.
+private struct ConnectionIcon: View {
+    let symbol: String
+    /// From 0 for the worst to 1 for the best, or nil when there is nothing to show.
+    let score: Double?
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(color)
+            .frame(width: 20)
+    }
+
+    private var color: Color {
+        guard let score else { return .secondary }
+        // Yellow and light green are hard to see on a light panel.
+        return Color(
+            hue: 0.33 * score, saturation: scheme == .dark ? 0.75 : 0.9,
+            brightness: scheme == .dark ? 0.85 : 0.6)
+    }
+}
+
+/// The wand above the connections, and the icons above the dots.
 private struct ActivityHeader: View {
+    let model: Model
+
     var body: some View {
         ActivityColumns {
-            EmptyView()
+            AutomaticButton(model: model)
         } column: { activity in
             Image(systemName: activity.symbol)
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
                 .help(activity.title)
+                .accessibilityHidden(true)
         } mark: {
             EmptyView()
         }
         .padding(.horizontal, 8)
-        .accessibilityHidden(true)
+        .padding(.vertical, 4)
     }
+}
+
+/// Turns Pivot's own choosing on and off: coloured when on, and as gray as the icons beside it
+/// when off.
+private struct AutomaticButton: View {
+    let model: Model
+
+    var body: some View {
+        Button(action: model.toggleAutomatic) {
+            Image(systemName: "wand.and.stars")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(
+                    model.choosesAutomatically ? AnyShapeStyle(Self.blend) : AnyShapeStyle(.secondary))
+                .frame(width: 26, height: 26)
+                .contentShape(Circle())
+                .background(
+                    model.hoveredRow == Model.automaticRow ? Color.primary.opacity(0.1) : .clear,
+                    in: Circle())
+        }
+        .buttonStyle(.plain)
+        // Wider than its column, so that the wand stays above the middle of the icons.
+        .padding(-3)
+        .onHover { inside in
+            if inside {
+                model.pointer(entered: Model.automaticRow)
+            } else if model.hoveredRow == Model.automaticRow {
+                model.pointerLeft()
+            }
+        }
+        .help(
+            model.choosesAutomatically
+                ? "Automatic is on. Pivot keeps you on the steadiest connection."
+                : "Automatic is off. Click to let Pivot keep you on the steadiest connection.")
+        .accessibilityLabel("Automatic")
+        .accessibilityValue(model.choosesAutomatically ? "On" : "Off")
+    }
+
+    private static let blend = LinearGradient(
+        colors: [
+            Color(red: 0.2, green: 0.78, blue: 0.95), Color(red: 0.3, green: 0.5, blue: 1),
+            Color(red: 0.66, green: 0.36, blue: 1),
+        ],
+        startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 /// The columns that the header and the rows share. Their widths are fixed, so that the dots
@@ -193,6 +249,8 @@ private struct ActivityColumns<Icon: View, Column: View, Mark: View>: View {
             }
             ZStack { mark }.frame(width: 16)
         }
+        // The same for every row, whether or not it has a mark.
+        .frame(height: 18)
     }
 }
 
@@ -212,29 +270,23 @@ struct Dots: View {
     }
 }
 
-/// As round as the rows of the system's own menus.
-private let rowShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
-
 /// One line of the list, lit while the pointer is over it.
 private struct Row<Content: View>: View {
     let model: Model
-    /// The interface, or "" for the automatic row.
+    /// The interface.
     let id: String
-    var help = ""
     let action: () -> Void
     @ViewBuilder let content: Content
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
-                content
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .contentShape(Rectangle())
-            .background(
-                model.hoveredRow == id ? Color.primary.opacity(0.08) : .clear,
-                in: rowShape)
+            content
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+                .background(
+                    model.hoveredRow == id ? Color.primary.opacity(0.08) : .clear,
+                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -244,37 +296,6 @@ private struct Row<Content: View>: View {
                 model.pointerLeft()
             }
         }
-        .help(help)
-    }
-}
-
-/// A pane of tinted glass behind a row. Its length is in proportion to the delay, as a ping
-/// time is: half as long means half the delay. Its colour, from green to red, says the same
-/// on a finer scale, so that the colour is never the only sign.
-private struct Belt: View {
-    /// From 0 for the worst to 1 for the best, or nil when there is nothing to show.
-    let score: Double?
-    /// The share of the row to cover.
-    let length: Double
-
-    var body: some View {
-        GeometryReader { row in
-            if let score {
-                let tint = Color(hue: 0.33 * score, saturation: 0.85, brightness: 0.9)
-                let pane = rowShape
-                pane.fill(tint.opacity(0.11))
-                    .overlay(
-                        pane.strokeBorder(
-                            LinearGradient(
-                                colors: [.white.opacity(0.5), .white.opacity(0)],
-                                startPoint: .top, endPoint: .center),
-                            lineWidth: 1)
-                    )
-                    .overlay(pane.strokeBorder(tint.opacity(0.28), lineWidth: 0.5))
-                    .frame(width: max(row.size.width * length, 22))
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -325,13 +346,7 @@ enum Advice {
         return min(max((worst - Double(slow)) / (worst - best), 0), 1)
     }
 
-    /// The slow replies as a share of `full`, so that lengths compare as the delays do.
-    static func length(of link: LinkReport) -> Double {
-        let full = 1_000_000.0
-        return min(Double(link.slowUs ?? 0) / full, 1)
-    }
-
-    /// The numbers behind the belt and the dots, for those who hear the row.
+    /// The numbers behind the colour and the dots, for those who hear the row.
     static func detail(_ link: LinkReport) -> String {
         guard link.alive else { return "Not answering" }
         guard let typical = link.medianUs, let slow = link.slowUs else { return "Measuring" }
