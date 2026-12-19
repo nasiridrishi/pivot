@@ -31,7 +31,7 @@ public struct Panel: View {
             footer
         }
         .padding(10)
-        .frame(width: 304)
+        .frame(width: 240)
         .onReceive(
             NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)
         ) { _ in
@@ -122,7 +122,10 @@ private struct ConnectionRow: View {
             action: { if !link.primary { model.switchTo(link.interface) } }
         ) {
             ActivityColumns {
-                Text(model.name(of: link.interface)).lineLimit(1)
+                Image(systemName: model.medium(of: link.interface).symbol)
+                    .font(.system(size: 14))
+                    .frame(width: 20)
+                    .accessibilityLabel(model.name(of: link.interface))
             } column: { activity in
                 if let rating = activity.rating(of: link) { Dots(rating: rating) }
             } mark: {
@@ -134,7 +137,8 @@ private struct ConnectionRow: View {
             if model.hoveredRow == link.interface, let facts = model.facts {
                 DetailsAnchor(
                     details: Details(
-                        link: link, name: model.name(of: link.interface), facts: facts))
+                        link: link, name: model.name(of: link.interface),
+                        medium: model.medium(of: link.interface), facts: facts))
             }
         }
         .accessibilityValue(Advice.detail(link))
@@ -174,15 +178,15 @@ private struct ActivityHeader: View {
 }
 
 /// The columns that the header and the rows share. Their widths are fixed, so that the dots
-/// stay under their icon whatever the name and the mark are.
-private struct ActivityColumns<Name: View, Column: View, Mark: View>: View {
-    @ViewBuilder let name: Name
+/// stay under their icon whatever the mark is.
+private struct ActivityColumns<Icon: View, Column: View, Mark: View>: View {
+    @ViewBuilder let icon: Icon
     @ViewBuilder let column: (Activity) -> Column
     @ViewBuilder let mark: Mark
 
     var body: some View {
         HStack(spacing: 6) {
-            name
+            icon
             Spacer(minLength: 0)
             ForEach(Activity.allCases, id: \.self) { activity in
                 ZStack { column(activity) }.frame(width: 28)
@@ -346,6 +350,16 @@ enum Advice {
 
     static func ms(_ microseconds: UInt32) -> String {
         String((microseconds + 999) / 1000)
+    }
+}
+
+extension Medium {
+    var symbol: String {
+        switch self {
+        case .cable: "cable.connector"
+        case .wifi: "wifi"
+        case .phone: "smartphone"
+        }
     }
 }
 

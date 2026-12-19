@@ -52,7 +52,7 @@ public final class Model {
     private let client: Client
     private var meter = Meter()
     /// Filled in while a view is drawn, which must not look like a change to the view.
-    @ObservationIgnored private var names: [String: String] = [:]
+    @ObservationIgnored private var known: [String: (name: String, medium: Medium)] = [:]
     @ObservationIgnored private var announced: Recommendation?
     /// The connection macOS was last seen using, to tell a switch tetherd made by itself.
     @ObservationIgnored private var inUse: String?
@@ -185,9 +185,17 @@ public final class Model {
             let name = status?.phone.map(Network.tidy(product:)) ?? ""
             return name.isEmpty ? "Phone" : name
         }
-        if let known = names[interface] { return known }
-        let found = Network.name(of: interface)
-        names[interface] = found
+        return describe(interface).name
+    }
+
+    func medium(of interface: String) -> Medium {
+        interface == status?.interface ? .phone : describe(interface).medium
+    }
+
+    private func describe(_ interface: String) -> (name: String, medium: Medium) {
+        if let known = known[interface] { return known }
+        let found = Network.describe(interface)
+        known[interface] = found
         return found
     }
 

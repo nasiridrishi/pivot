@@ -6,6 +6,7 @@ import SwiftUI
 struct Details: Equatable {
     var link: LinkReport
     var name: String
+    var medium: Medium
     var facts: Facts
 }
 
@@ -15,6 +16,7 @@ struct DetailsCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
+                Image(systemName: details.medium.symbol)
                 Text(details.name).font(.headline).lineLimit(1)
                 Spacer()
                 Text(state).foregroundStyle(.secondary)

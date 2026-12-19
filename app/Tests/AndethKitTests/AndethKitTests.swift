@@ -140,3 +140,10 @@ private func ratings(_ link: LinkReport) -> [Int?] {
     var reader = FactsReader(interface: "none0", isPhone: false)
     #expect(reader.read(at: 1) == Facts())
 }
+
+@Test func tellsWhatAConnectionRunsOver() {
+    #expect(Medium(type: "IEEE80211", name: "Wi-Fi") == .wifi)
+    #expect(Medium(type: "Ethernet", name: "Ethernet") == .cable)
+    #expect(Medium(type: "Ethernet", name: "iPhone USB") == .phone)
+    #expect(Medium(type: nil, name: "en9") == .cable)
+}

@@ -12,6 +12,23 @@ public struct PrimaryInterface: Equatable, Sendable {
     }
 }
 
+/// What a connection runs over.
+public enum Medium: Equatable, Sendable {
+    case cable, wifi, phone
+
+    /// `type` is the one SystemConfiguration gives. It calls a tethered iPhone Ethernet, so only
+    /// the name tells that one from a cable.
+    init(type: String?, name: String) {
+        if type == kSCNetworkInterfaceTypeIEEE80211 as String {
+            self = .wifi
+        } else if name.hasPrefix("iPhone") || name.hasPrefix("iPad") {
+            self = .phone
+        } else {
+            self = .cable
+        }
+    }
+}
+
 public enum Network {
     /// A USB product name made fit to show: "SAMSUNG_Android" becomes "Samsung Android".
     /// Short capitals are left alone, since they are mostly abbreviations.
@@ -59,8 +76,15 @@ public enum Network {
     /// Slow: it asks macOS for every interface.
     public static func name(of device: String) -> String {
         if device.hasPrefix("utun") || device.hasPrefix("ppp") { return "VPN" }
+        return describe(device).name
+    }
+
+    /// Slow: it asks macOS for every interface.
+    public static func describe(_ device: String) -> (name: String, medium: Medium) {
         let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
         let match = interfaces.first { SCNetworkInterfaceGetBSDName($0) as String? == device }
-        return match.flatMap { SCNetworkInterfaceGetLocalizedDisplayName($0) as String? } ?? device
+        let name = match.flatMap { SCNetworkInterfaceGetLocalizedDisplayName($0) as String? }
+        let type = match.flatMap { SCNetworkInterfaceGetInterfaceType($0) as String? }
+        return (name ?? device, Medium(type: type, name: name ?? device))
     }
 }

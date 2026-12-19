@@ -46,8 +46,8 @@ Speed is not measured.
 
 ## Menu bar app
 
-`Pivot.app` lists the connections, each with a belt whose length is in proportion to its
-delay, and marks the one in use. A click on a connection switches to it, and Automatic lets
+`Pivot.app` lists the connections, each as an icon of what it runs over, with a belt whose
+length is in proportion to its delay, and marks the one in use. A click on a connection switches to it, and Automatic lets
 `tetherd` choose. Its settings cover the phone's link and routing choice, opening at login,
 speed in the menu bar and notifications. It talks
 only to `tetherd`, has no rights of its own, and is not needed for tethering.

@@ -42,10 +42,11 @@ bar app goes to `~/Applications`. To remove everything, settings and logs includ
 
 ## Use
 
-Click the menu bar icon. Each connection has a belt: the shorter and greener, the lower its
-delay. The dots rate it from 1 to 5 for browsing, gaming, streaming and video calls. Click a
-connection to switch to it, or Automatic to let Pivot keep choosing. Keep the pointer on a
-connection for half a second to see its ping, traffic and link speed.
+Click the menu bar icon. Each connection shows as a cable, Wi-Fi or phone icon on a belt: the
+shorter and greener, the lower its delay. The dots rate it from 1 to 5 for browsing, gaming,
+streaming and video calls. Click a connection to switch to it, or Automatic to let Pivot keep
+choosing. Keep the pointer on a connection for half a second to see its name, ping, traffic and
+link speed.
 
 | Command | Purpose |
 |---|---|
