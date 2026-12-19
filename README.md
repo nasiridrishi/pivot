@@ -10,8 +10,6 @@ It also makes Android USB tethering work on a Mac, without a kernel extension.
   <img src="docs/images/panel-light.webp" width="618" alt="The Pivot panel, rating Ethernet, Wi-Fi and a phone, beside a card with the details of the Wi-Fi connection">
 </picture>
 
-<sub>Drawn by the app's own code with sample data.</sub>
-
 ## Build
 
 Needs an Apple Silicon Mac with macOS 14 or later, Rust 1.88 or later and the Xcode Command Line
