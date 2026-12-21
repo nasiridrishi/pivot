@@ -4,7 +4,6 @@ public enum Request: Equatable, Sendable {
     case status, connect, disconnect
     case setRouting(Routing)
     case setAutoConnect(Bool)
-    case setWatchLinks(Bool)
     case setAutoSwitch(Bool)
     /// An interface name. Only names that `tetherd` reported are sent.
     case switchTo(String)
@@ -17,7 +16,6 @@ public enum Request: Equatable, Sendable {
         case .disconnect: #""disconnect""# + "\n"
         case .setRouting(let r): #"{"set_routing":"\#(r.rawValue)"}"# + "\n"
         case .setAutoConnect(let on): #"{"set_auto_connect":\#(on)}"# + "\n"
-        case .setWatchLinks(let on): #"{"set_watch_links":\#(on)}"# + "\n"
         case .setAutoSwitch(let on): #"{"set_auto_switch":\#(on)}"# + "\n"
         case .switchTo(let interface):
             // Interface names are letters and digits, so this needs no escaping.

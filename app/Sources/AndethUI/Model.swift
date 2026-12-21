@@ -110,10 +110,6 @@ public final class Model {
         run(.setAutoConnect(on)) {}
     }
 
-    func setWatchLinks(_ on: Bool) {
-        run(.setWatchLinks(on)) {}
-    }
-
     /// What `hoveredRow` holds for the wand. No interface has an empty name.
     static let automaticRow = ""
 

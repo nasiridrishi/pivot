@@ -13,13 +13,6 @@ public struct SettingsView: View {
         Form {
             Section {
                 Toggle(
-                    "Compare connections and recommend the steadiest",
-                    isOn: Binding(
-                        get: { model.status?.settings.watchLinks ?? false },
-                        set: { model.setWatchLinks($0) })
-                )
-                .disabled(model.status == nil)
-                Toggle(
                     "Open at login",
                     isOn: Binding(
                         get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))

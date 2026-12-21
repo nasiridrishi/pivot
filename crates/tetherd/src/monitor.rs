@@ -458,13 +458,6 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
         if wanted.is_none() {
             preference_error = None;
         }
-        if !input.watch {
-            links.clear();
-            shared.set_report(None);
-            thread::sleep(INTERVAL);
-            continue;
-        }
-
         let aims = aims(&names);
         for link in links.values_mut() {
             link.samples

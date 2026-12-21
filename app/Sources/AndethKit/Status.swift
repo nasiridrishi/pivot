@@ -11,7 +11,6 @@ public enum LinkState: String, Codable, Sendable {
 public struct Settings: Codable, Equatable, Sendable {
     public var routing: Routing
     public var autoConnect: Bool
-    public var watchLinks: Bool?
     /// Whether tetherd switches to the steadiest connection by itself.
     public var autoSwitch: Bool?
     /// The built-in interface the user put first.

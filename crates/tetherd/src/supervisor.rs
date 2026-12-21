@@ -83,7 +83,6 @@ pub struct Status {
 
 /// What the monitor needs to know before each round.
 pub struct MonitorInput {
-    pub watch: bool,
     pub auto_switch: bool,
     /// Whether the phone may carry default traffic at all.
     pub phone_allowed: bool,
@@ -232,20 +231,9 @@ impl Shared {
         self.change_settings(|s| s.auto_connect = on);
     }
 
-    /// Nothing can be chosen without the measurements.
-    pub fn set_watch_links(&self, on: bool) {
-        self.change_settings(|s| {
-            s.watch_links = on;
-            s.auto_switch &= on;
-        });
-    }
-
     pub fn set_auto_switch(&self, on: bool) {
         info!(on, "automatic switching");
-        self.change_settings(|s| {
-            s.auto_switch = on;
-            s.watch_links |= on;
-        });
+        self.change_settings(|s| s.auto_switch = on);
     }
 
     /// The user's own choice for the phone. Putting it first is a choice of connection, which
@@ -295,7 +283,6 @@ impl Shared {
         let inner = self.lock();
         let settings = &inner.status.settings;
         MonitorInput {
-            watch: settings.watch_links,
             auto_switch: settings.auto_switch,
             phone_allowed: settings.routing != Routing::Never,
             prefer: settings.prefer.clone(),
@@ -718,9 +705,6 @@ mod tests {
         s.choose_routing(Routing::Never);
         assert!(s.status().settings.auto_switch);
         assert!(!s.monitor_input().phone_allowed);
-        s.set_watch_links(false);
-        assert!(!s.status().settings.auto_switch);
-        s.set_watch_links(true);
         s.choose_routing(Routing::Automatic);
         s.switch_to(None);
         s.set_routing(Routing::Always);

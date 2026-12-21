@@ -35,8 +35,6 @@ pub struct Settings {
     pub routing: Routing,
     /// Whether tetherd connects without being asked to.
     pub auto_connect: bool,
-    /// Whether every connection is measured and a better one recommended.
-    pub watch_links: bool,
     /// Whether tetherd switches to the connection it would recommend, without being asked.
     pub auto_switch: bool,
     /// The built-in interface to put ahead of the others, such as `en1`.
@@ -48,7 +46,6 @@ impl Default for Settings {
         Self {
             routing: Routing::default(),
             auto_connect: true,
-            watch_links: true,
             auto_switch: false,
             prefer: None,
         }
@@ -100,7 +97,6 @@ mod tests {
         let chosen = Settings {
             routing: Routing::Always,
             auto_connect: false,
-            watch_links: false,
             auto_switch: true,
             prefer: Some("en1".into()),
         };
@@ -110,7 +106,6 @@ mod tests {
         let partial = Settings::load(&path).unwrap();
         assert_eq!(partial.routing, Routing::Never);
         assert!(partial.auto_connect);
-        assert!(partial.watch_links);
         assert!(!partial.auto_switch);
         assert_eq!(partial.prefer, None);
         fs::write(&path, b"nonsense").unwrap();

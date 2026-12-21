@@ -28,7 +28,6 @@ pub enum Request {
     Disconnect,
     SetRouting(Routing),
     SetAutoConnect(bool),
-    SetWatchLinks(bool),
     SetAutoSwitch(bool),
     /// An interface name, or nothing to leave the choice to macOS.
     SwitchTo(Option<String>),
@@ -104,7 +103,6 @@ fn answer(client: &UnixStream, shared: &Shared, on_disconnect: &impl Fn()) -> an
         Request::Connect => shared.connect(),
         Request::SetRouting(routing) => shared.choose_routing(routing),
         Request::SetAutoConnect(on) => shared.set_auto_connect(on),
-        Request::SetWatchLinks(on) => shared.set_watch_links(on),
         Request::SetAutoSwitch(on) => shared.set_auto_switch(on),
         Request::SwitchTo(interface) => shared.switch_to(interface.as_deref()),
         Request::Disconnect => {
@@ -169,7 +167,6 @@ mod tests {
                 Request::SetAutoConnect(false),
                 r#"{"set_auto_connect":false}"#,
             ),
-            (Request::SetWatchLinks(true), r#"{"set_watch_links":true}"#),
             (Request::SetAutoSwitch(true), r#"{"set_auto_switch":true}"#),
             (
                 Request::SwitchTo(Some("en1".into())),
