@@ -41,8 +41,6 @@ pub struct Settings {
     pub auto_switch: bool,
     /// The built-in interface to put ahead of the others, such as `en1`.
     pub prefer: Option<String>,
-    /// A host to measure the links against, in place of the tunnel that tetherd finds itself.
-    pub important_host: Option<String>,
 }
 
 impl Default for Settings {
@@ -53,7 +51,6 @@ impl Default for Settings {
             watch_links: true,
             auto_switch: false,
             prefer: None,
-            important_host: None,
         }
     }
 }
@@ -106,7 +103,6 @@ mod tests {
             watch_links: false,
             auto_switch: true,
             prefer: Some("en1".into()),
-            important_host: Some("192.0.2.1".into()),
         };
         chosen.save(&path).unwrap();
         assert_eq!(Settings::load(&path).unwrap(), chosen);

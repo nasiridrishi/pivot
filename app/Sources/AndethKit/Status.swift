@@ -16,8 +16,6 @@ public struct Settings: Codable, Equatable, Sendable {
     public var autoSwitch: Bool?
     /// The built-in interface the user put first.
     public var prefer: String?
-    /// A host to measure the connections against, if the user named one.
-    public var importantHost: String?
 }
 
 /// One connection as `tetherd` measured it. Times are in microseconds.

@@ -6,8 +6,6 @@ public enum Request: Equatable, Sendable {
     case setAutoConnect(Bool)
     case setWatchLinks(Bool)
     case setAutoSwitch(Bool)
-    /// A host name or an IPv4 address, or nil for what `tetherd` finds itself.
-    case setImportantHost(String?)
     /// An interface name. Only names that `tetherd` reported are sent.
     case switchTo(String)
 
@@ -21,11 +19,6 @@ public enum Request: Equatable, Sendable {
         case .setAutoConnect(let on): #"{"set_auto_connect":\#(on)}"# + "\n"
         case .setWatchLinks(let on): #"{"set_watch_links":\#(on)}"# + "\n"
         case .setAutoSwitch(let on): #"{"set_auto_switch":\#(on)}"# + "\n"
-        case .setImportantHost(nil): #"{"set_important_host":null}"# + "\n"
-        case .setImportantHost(let host?):
-            // What is left of a host name needs no escaping, and `tetherd` checks it again.
-            #"{"set_important_host":"\#(host.filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "." || $0 == "-") })"}"#
-                + "\n"
         case .switchTo(let interface):
             // Interface names are letters and digits, so this needs no escaping.
             #"{"switch_to":"\#(interface.filter { $0.isLetter || $0.isNumber })"}"# + "\n"

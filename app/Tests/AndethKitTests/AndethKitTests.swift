@@ -34,10 +34,6 @@ private func status(_ state: String = "connected", links: Int = 1, rx: Int = 0, 
     #expect(Request.setRouting(.always).line == "{\"set_routing\":\"always\"}\n")
     #expect(Request.setAutoConnect(false).line == "{\"set_auto_connect\":false}\n")
     #expect(Request.setAutoSwitch(true).line == "{\"set_auto_switch\":true}\n")
-    #expect(Request.setImportantHost(nil).line == "{\"set_important_host\":null}\n")
-    #expect(
-        Request.setImportantHost("vpn.example.com\"}").line
-            == "{\"set_important_host\":\"vpn.example.com\"}\n")
 }
 
 @Test func aMissingDaemonIsNotRunning() {

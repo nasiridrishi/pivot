@@ -30,8 +30,6 @@ pub enum Request {
     SetAutoConnect(bool),
     SetWatchLinks(bool),
     SetAutoSwitch(bool),
-    /// A host name or an IPv4 address, or nothing for what tetherd finds itself.
-    SetImportantHost(Option<String>),
     /// An interface name, or nothing to leave the choice to macOS.
     SwitchTo(Option<String>),
 }
@@ -108,7 +106,6 @@ fn answer(client: &UnixStream, shared: &Shared, on_disconnect: &impl Fn()) -> an
         Request::SetAutoConnect(on) => shared.set_auto_connect(on),
         Request::SetWatchLinks(on) => shared.set_watch_links(on),
         Request::SetAutoSwitch(on) => shared.set_auto_switch(on),
-        Request::SetImportantHost(host) => shared.set_important_host(host),
         Request::SwitchTo(interface) => shared.switch_to(interface.as_deref()),
         Request::Disconnect => {
             shared.disconnect();
@@ -174,14 +171,6 @@ mod tests {
             ),
             (Request::SetWatchLinks(true), r#"{"set_watch_links":true}"#),
             (Request::SetAutoSwitch(true), r#"{"set_auto_switch":true}"#),
-            (
-                Request::SetImportantHost(Some("example.com".into())),
-                r#"{"set_important_host":"example.com"}"#,
-            ),
-            (
-                Request::SetImportantHost(None),
-                r#"{"set_important_host":null}"#,
-            ),
             (
                 Request::SwitchTo(Some("en1".into())),
                 r#"{"switch_to":"en1"}"#,

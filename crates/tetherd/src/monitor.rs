@@ -3,8 +3,7 @@
 //!
 //! Each link is measured with echo requests that leave through that link only, so nothing
 //! has to be switched to compare them. They go to a server that is near wherever the Mac is,
-//! to a few that are far, and to the far end of the user's own tunnel if there is one: a
-//! link can be good to the first and poor to the rest. The targets, the intervals, the
+//! and to a few that are far: a link can be good to the first and poor to the rest. The targets, the intervals, the
 //! window, the weights and the margins below are this program's own choices, not taken from
 //! any specification.
 
@@ -13,7 +12,6 @@ use std::ffi::CStr;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,13 +44,6 @@ const LOSS_COST_US: u32 = 25_000;
 const SUSTAINED: Duration = Duration::from_secs(60);
 /// After a switch, nothing is recommended for this long unless the link in use is dead.
 const REST: Duration = Duration::from_secs(300);
-const TAILSCALE_EVERY: Duration = Duration::from_secs(30);
-const TAILSCALE_PATIENCE: Duration = Duration::from_secs(3);
-const TAILSCALE: &[&str] = &[
-    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-    "/opt/homebrew/bin/tailscale",
-    "/usr/local/bin/tailscale",
-];
 /// Public resolvers that answer echo requests from somewhere near, wherever the Mac is. The
 /// first is the near target. The second tells a dead link from a dead target.
 const ANCHORS: [Ipv4Addr; 2] = [Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(1, 1, 1, 1)];
@@ -74,21 +65,15 @@ const UNREACHED_US: u32 = 1_000_000 + 100 * LOSS_COST_US;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TargetKind {
-    /// The far end of the Tailscale tunnel that carries the most.
-    Tailscale,
-    /// A host from the settings.
-    Chosen,
     Near,
     Far,
 }
 
 impl TargetKind {
-    /// How much a target counts in a link's cost. What the user's own traffic goes to counts
-    /// as much as the far targets together, and the near one least: nearly every link is
-    /// good to a server nearby.
+    /// How much a target counts in a link's cost. The near one counts least: nearly every link
+    /// is good to a server nearby.
     fn weight(self) -> u32 {
         match self {
-            Self::Tailscale | Self::Chosen => 6,
             Self::Far => 2,
             Self::Near => 1,
         }
@@ -321,42 +306,15 @@ impl Names {
                 for (_, host) in FAR {
                     names.refresh(host);
                 }
-                if let Some(host) = shared.monitor_input().important.filter(|h| is_host(h)) {
-                    names.refresh(&host);
-                }
                 thread::sleep(NAMES_EVERY);
             }
         });
     }
 }
 
-/// Whether the text could be a host name or an IPv4 address, and nothing else.
-pub fn is_host(text: &str) -> bool {
-    let plain = text
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
-    plain && !text.is_empty() && text.len() <= 253 && !text.starts_with(['-', '.'])
-}
-
-/// What to measure against: the user's own target if there is one, the near one, and each
-/// far one whose address is known.
-fn aims(names: &Names, chosen: Option<&str>, tunnel: Option<Ipv4Addr>) -> Vec<Aim> {
-    let mut aims = Vec::new();
-    let chosen = chosen.and_then(|host| Some((host, names.get(host)?)));
-    match (chosen, tunnel) {
-        (Some((host, address)), _) => aims.push(Aim {
-            kind: TargetKind::Chosen,
-            name: host.to_owned(),
-            address,
-        }),
-        (None, Some(address)) => aims.push(Aim {
-            kind: TargetKind::Tailscale,
-            name: "Tailscale tunnel".into(),
-            address,
-        }),
-        (None, None) => {}
-    }
-    aims.push(near());
+/// What to measure against: the near target, and each far one whose address is known.
+fn aims(names: &Names) -> Vec<Aim> {
+    let mut aims = vec![near()];
     for (name, host) in FAR {
         if let Some(address) = names.get(host) {
             aims.push(Aim {
@@ -465,7 +423,6 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
     let mut links: HashMap<String, Link> = HashMap::new();
     let mut judge = Judge::default();
     let mut round: u16 = 0;
-    let mut tunnel: Option<(Instant, Option<Ipv4Addr>)> = None;
     let names = Arc::new(Names::default());
     names.keep_fresh(shared);
     let mut tried = (None, 0);
@@ -508,14 +465,7 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
             continue;
         }
 
-        if tunnel.is_none_or(|(at, _)| at.elapsed() > TAILSCALE_EVERY) {
-            tunnel = Some((started, tailscale_endpoint()));
-        }
-        let aims = aims(
-            &names,
-            input.important.as_deref().filter(|h| is_host(h)),
-            tunnel.and_then(|(_, address)| address),
-        );
+        let aims = aims(&names);
         for link in links.values_mut() {
             link.samples
                 .retain(|address, _| aims.iter().any(|aim| aim.address == *address));
@@ -900,60 +850,6 @@ fn primary(candidates: &[Candidate]) -> Option<String> {
         .map(|c| c.name.clone())
 }
 
-/// Where Tailscale sends the tunnel that matters most, if it goes there directly.
-fn tailscale_endpoint() -> Option<Ipv4Addr> {
-    let program = TAILSCALE
-        .iter()
-        .find(|p| std::path::Path::new(p).exists())?;
-    let mut child = Command::new(program)
-        .args(["status", "--json"])
-        // Without this the app's own binary starts as the app, not as its command line.
-        .env("TAILSCALE_BE_CLI", "1")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut output = child.stdout.take()?;
-    let reader = thread::spawn(move || {
-        let mut text = String::new();
-        io::Read::read_to_string(&mut output, &mut text).map(|_| text)
-    });
-    let deadline = Instant::now() + TAILSCALE_PATIENCE;
-    while child.try_wait().ok()?.is_none() {
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    endpoint(&reader.join().ok()?.ok()?)
-}
-
-/// Prefers a peer that routes a subnet, then one that is carrying traffic. A peer reached
-/// through a relay has no address of its own to measure.
-fn endpoint(status: &str) -> Option<Ipv4Addr> {
-    let status: serde_json::Value = serde_json::from_str(status).ok()?;
-    let mut peers: Vec<(bool, &String, Ipv4Addr)> = status
-        .get("Peer")?
-        .as_object()?
-        .iter()
-        .filter_map(|(key, peer)| {
-            let routes = peer
-                .get("PrimaryRoutes")
-                .and_then(|r| r.as_array())
-                .is_some_and(|r| !r.is_empty());
-            let active = peer.get("Active").and_then(|a| a.as_bool()) == Some(true);
-            let direct = peer.get("CurAddr")?.as_str()?;
-            let address = direct.parse::<SocketAddrV4>().ok()?;
-            (routes || active).then_some((!routes, key, *address.ip()))
-        })
-        .collect();
-    peers.sort();
-    peers.first().map(|&(_, _, address)| address)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1139,49 +1035,17 @@ mod tests {
     #[test]
     fn each_round_has_a_far_target_and_another() {
         let names = Names::default();
-        let tunnel = Ipv4Addr::new(192, 0, 2, 1);
-        assert_eq!(aims(&names, None, None), [near()]);
-        assert_eq!(
-            aims(&names, Some("192.0.2.9"), Some(tunnel))[0].kind,
-            TargetKind::Chosen
-        );
-        assert_eq!(
-            aims(&names, Some("not.looked.up"), Some(tunnel))[0].address,
-            tunnel
-        );
-        assert_eq!(aims(&names, Some("8.8.8.8"), None).len(), 1);
+        assert_eq!(aims(&names), [near()]);
         let far = |last| Aim {
             kind: TargetKind::Far,
             name: String::new(),
             address: Ipv4Addr::new(198, 51, 100, last),
         };
-        let all = [
-            aims(&names, None, Some(tunnel)),
-            vec![far(1), far(2), far(3)],
-        ]
-        .concat();
-        assert_eq!(turn(&all, 0), [tunnel, far(1).address]);
+        let all = [aims(&names), vec![far(1), far(2), far(3)]].concat();
+        assert_eq!(turn(&all, 0), [ANCHORS[0], far(1).address]);
         assert_eq!(turn(&all, 1), [ANCHORS[0], far(2).address]);
-        assert_eq!(turn(&all, 2), [tunnel, far(3).address]);
+        assert_eq!(turn(&all, 2), [ANCHORS[0], far(3).address]);
         assert_eq!(turn(&[near()], 7), [ANCHORS[0]]);
-    }
-
-    #[test]
-    fn only_host_names_and_addresses_are_hosts() {
-        for good in ["example.com", "192.0.2.1", "a-b.example"] {
-            assert!(is_host(good), "{good}");
-        }
-        for bad in [
-            "",
-            "-x.example",
-            ".example",
-            "a b",
-            "a;b",
-            "a/b",
-            &"a".repeat(254),
-        ] {
-            assert!(!is_host(bad), "{bad}");
-        }
     }
 
     #[test]
@@ -1259,21 +1123,6 @@ mod tests {
         let mut other = reply;
         other[ICMP_MINLEN] = b'x';
         assert!(!is_reply(&other, 12, 7), "another program's reply");
-    }
-
-    #[test]
-    fn the_tunnel_that_routes_a_subnet_is_measured() {
-        let status = r#"{"Peer":{
-            "a":{"Active":true,"CurAddr":"198.51.100.7:41641","PrimaryRoutes":null},
-            "b":{"Active":true,"CurAddr":"203.0.113.9:41641","PrimaryRoutes":["192.168.1.0/24"]},
-            "c":{"Active":false,"CurAddr":"198.51.100.8:1","PrimaryRoutes":null},
-            "d":{"Active":true,"CurAddr":"","Relay":"nyc","PrimaryRoutes":["10.0.0.0/8"]},
-            "e":{"Active":true,"CurAddr":"[2001:db8::1]:41641"}}}"#;
-        assert_eq!(endpoint(status), Some(Ipv4Addr::new(203, 0, 113, 9)));
-        let relayed = r#"{"Peer":{"d":{"Active":true,"CurAddr":"","Relay":"nyc"}}}"#;
-        assert_eq!(endpoint(relayed), None);
-        assert_eq!(endpoint("{}"), None);
-        assert_eq!(endpoint("nonsense"), None);
     }
 
     /// Needs no network: nothing is sent.

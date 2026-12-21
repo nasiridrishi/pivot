@@ -21,18 +21,20 @@ itself loses its connection. A VPN can still come first.
 ## Comparing connections
 
 `tetherd` measures every built-in connection and the phone, each through its own interface, so
-nothing is switched to compare them. Every two seconds it sends two echo requests per link, to
-targets that take turns:
+nothing is switched to compare them. Every two seconds it sends two echo requests per link: one to
+the nearby target, and one to a far target, taking turns:
 
 | Target | What it is | Weight |
 |---|---|---|
 | Nearby | A public resolver, 8.8.8.8, which answers from wherever is near | 1 |
 | US east, US west, Europe | Hosts that Vultr publishes for measuring delay to its regions | 2 each |
-| Your own | The far end of the Tailscale tunnel that routes a subnet or carries traffic, or the host named under Your own server in the app's settings | 6 |
 
 A link can be good to a server nearby and poor to another continent, which is why the far
 targets count for more. A target that no link reaches is left out, so a server that goes away
-cannot favour one link. This costs about 6 MB a day on each link.
+cannot favour one link. A link that does better to these does better to nearly every server
+on the internet, so there is no setting for a server of your own. A server on a local network,
+such as a Tailscale peer at home, is no exception worth one: macOS reaches it through the
+interface on that network, whichever link is first. This costs about 6 MB a day on each link.
 
 For each target, a link's cost is the delay that only one reply in twenty exceeds, plus the
 mean change between replies, plus 25 ms for each percent lost, over its last 30 replies. An
@@ -82,9 +84,7 @@ matter to a use decides its rating. A 5 needs all of these, and the steps down t
 | Video calls | 100 ms | 20 ms | 1% |
 
 These limits are Pivot's own choices. The delays are to the nearby target, and the loss is over
-the nearby and the far ones. Your own target is left out, because it may answer on one
-connection only. The colour and the recommendation do count it, so they can disagree with the
-dots. Speed is not measured, so a steady but slow connection can rate too high for streaming.
+the nearby and the far ones. Speed is not measured, so a steady but slow connection can rate too high for streaming.
 
 ## How the privileges are split
 

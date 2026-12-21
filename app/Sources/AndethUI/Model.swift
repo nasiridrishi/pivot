@@ -114,18 +114,6 @@ public final class Model {
         run(.setWatchLinks(on)) {}
     }
 
-    /// What the settings window's field holds until it is submitted.
-    var hostDraft = ""
-
-    func showHost() {
-        hostDraft = status?.settings.importantHost ?? ""
-    }
-
-    func saveHost() {
-        let host = hostDraft.trimmingCharacters(in: .whitespaces)
-        run(.setImportantHost(host.isEmpty ? nil : host)) { self.showHost() }
-    }
-
     /// What `hoveredRow` holds for the wand. No interface has an empty name.
     static let automaticRow = ""
 

@@ -19,22 +19,6 @@ public struct SettingsView: View {
                         set: { model.setWatchLinks($0) })
                 )
                 .disabled(model.status == nil)
-                LabeledContent {
-                    // The border tells it from a setting that only shows a value.
-                    TextField(
-                        "Your own server", text: $model.hostDraft,
-                        prompt: Text("vpn.example.com")
-                    )
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 170)
-                    .onSubmit { model.saveHost() }
-                    .onAppear { model.showHost() }
-                } label: {
-                    Text("Your own server (optional)")
-                    Text("A server you rely on, like a work VPN. It counts most when Pivot compares connections. Press Return to save.")
-                }
-                .disabled(model.status?.settings.watchLinks != true)
                 Toggle(
                     "Open at login",
                     isOn: Binding(
