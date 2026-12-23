@@ -40,8 +40,17 @@ For each target, a link's cost is the delay that only one reply in twenty exceed
 mean change between replies, plus 25 ms for each percent lost, over its last 30 replies. An
 average would hide a link that keeps spiking. The link's cost is the weighted mean over the
 targets. Another link is recommended when it has been better by 30 ms and by 15% for a
-minute, or at once when the link in use has stopped answering. After a switch nothing is
-recommended for five minutes unless the link in use is dead. These numbers are Pivot's own
+minute, or at once when the link in use has not answered for three rounds.
+
+The further ahead the other link is, the shorter that minute gets, down to ten seconds. This
+needs the newest 18 replies, about 18 seconds, to agree by at least 150 ms, so that one lost
+reply or trouble that is over does not hurry a switch. Time without a lead is taken off again
+rather than starting the wait afresh, so a link that fails in bursts is left too. For five
+minutes after a switch only a link that is better by three such margins right now is
+recommended. In simulation, a link that loses half its replies is left in 18 seconds
+(median), and two links that are both good are never switched.
+
+These numbers are Pivot's own
 choices.
 
 `pivot switch best`, or the wand in the menu bar app, makes `tetherd` switch to what it

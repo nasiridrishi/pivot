@@ -40,10 +40,21 @@ const MARGIN_US: u32 = 30_000;
 const MARGIN_PERCENT: u32 = 15;
 /// What one percent of lost replies adds to a link's cost.
 const LOSS_COST_US: u32 = 25_000;
-/// How long another link has to stay better before it is recommended.
+/// How long another link has to stay better by just the margin before it is recommended. One
+/// that is better by more margins than one gets there as many times sooner.
 const SUSTAINED: Duration = Duration::from_secs(60);
-/// After a switch, nothing is recommended for this long unless the link in use is dead.
+/// The most that a large lead shortens the wait by.
+const FASTEST: f64 = 6.0;
+/// The newest replies, over all targets, that tell how a link does right now. Two come each
+/// round, so this spans 18 seconds.
+const RECENT: usize = 18;
+/// Another link has to be better by this much over the newest replies to shorten the wait.
+/// One lost reply in `RECENT` costs less, so chance alone seldom does.
+const RECENT_MARGIN_US: u32 = 150_000;
+/// For this long after a switch, only a link that is better by `CLEAR` margins right now is
+/// recommended.
 const REST: Duration = Duration::from_secs(300);
+const CLEAR: f64 = 3.0;
 /// Public resolvers that answer echo requests from somewhere near, wherever the Mac is. The
 /// first is the near target. The second tells a dead link from a dead target.
 const ANCHORS: [Ipv4Addr; 2] = [Ipv4Addr::new(8, 8, 8, 8), Ipv4Addr::new(1, 1, 1, 1)];
@@ -124,6 +135,9 @@ pub struct LinkReport {
     pub cost_us: Option<u32>,
     #[serde(default)]
     pub everyday: Option<Everyday>,
+    /// Like the cost, over the newest replies alone.
+    #[serde(skip)]
+    pub recent_us: Option<u32>,
 }
 
 /// How a link does for what most people use the internet for. The user's own target is left
@@ -219,6 +233,7 @@ impl Samples {
             jitter_us,
             cost_us,
             everyday: None,
+            recent_us: None,
         }
     }
 }
@@ -255,6 +270,7 @@ fn combine(interface: &str, primary: bool, alive: bool, parts: &[(u32, LinkRepor
             .then(|| weighted(&|part| Some(part.cost_us.unwrap_or(UNREACHED_US))))
             .flatten(),
         everyday: None,
+        recent_us: None,
     }
 }
 
@@ -351,53 +367,83 @@ fn rank(sorted: &[u32], percent: usize) -> Option<u32> {
     sorted.get(index).copied()
 }
 
-/// Remembers how long the link in use has been beaten, so that a brief lead recommends
-/// nothing. Which link is ahead may change meanwhile: two better links that trade places
-/// are still both better.
+/// Remembers how far and for how long the link in use has been beaten, so that a brief lead
+/// recommends nothing and a large one does so soon. Which link is ahead may change meanwhile:
+/// two better links that trade places are still both better.
 #[derive(Default)]
 struct Judge {
-    leading: Option<Instant>,
+    /// Seconds of being better by one margin. A lead of two margins counts double, and time
+    /// without a lead is taken off again, so that a link in use that fails in bursts is left
+    /// too.
+    beaten: f64,
+    decided: Option<Instant>,
     resting_until: Option<Instant>,
 }
 
 impl Judge {
     fn rest(&mut self, now: Instant) {
-        self.leading = None;
+        self.beaten = 0.0;
         self.resting_until = Some(now + REST);
     }
 
     fn decide(&mut self, links: &[LinkReport], now: Instant) -> Option<Recommendation> {
+        let since = self.decided.replace(now);
+        // A round that was held up says nothing about the time it took.
+        let passed = since.map_or(Duration::ZERO, |at| (now - at).min(INTERVAL * 2));
         let current = links.iter().find(|l| l.primary)?;
         let best = links
             .iter()
             .filter(|l| !l.primary && l.alive && l.samples >= ENOUGH)
-            .filter_map(|l| Some((l, l.cost_us?)))
-            .min_by_key(|&(_, cost)| cost);
-        let Some((best, best_cost)) = best else {
-            self.leading = None;
+            .filter_map(|l| Some((l, l.cost_us?.max(l.recent_us.unwrap_or(0)))))
+            .min_by_key(|&(_, cost)| cost)
+            .map(|(best, _)| best);
+        let Some(best) = best else {
+            self.beaten = 0.0;
             return None;
         };
         if !current.alive {
-            self.leading = None;
+            self.beaten = 0.0;
             return Some(Recommendation {
                 interface: best.interface.clone(),
                 urgent: true,
             });
         }
-        let better = current.samples >= ENOUGH
-            && current.cost_us.is_some_and(|cost| {
-                let margin = MARGIN_US.max(cost / 100 * MARGIN_PERCENT);
-                cost.saturating_sub(best_cost) > margin
-            });
-        if !better || self.resting_until.is_some_and(|until| now < until) {
-            self.leading = None;
+        let lead = if current.samples >= ENOUGH {
+            lead(current, best)
+        } else {
+            0.0
+        };
+        let resting = self.resting_until.is_some_and(|until| now < until);
+        let needed = if resting { CLEAR } else { 1.0 };
+        if lead < needed {
+            self.beaten = (self.beaten - passed.as_secs_f64()).max(0.0);
             return None;
         }
-        let since = *self.leading.get_or_insert(now);
-        (now.duration_since(since) >= SUSTAINED).then(|| Recommendation {
+        let enough = SUSTAINED.as_secs_f64();
+        self.beaten = (self.beaten + passed.as_secs_f64() * lead).min(enough);
+        (self.beaten >= enough).then(|| Recommendation {
             interface: best.interface.clone(),
             urgent: false,
         })
+    }
+}
+
+/// By how many margins `other` is better than the link in use. More than one only if the
+/// newest replies agree: the older ones may tell of trouble that is over.
+fn lead(current: &LinkReport, other: &LinkReport) -> f64 {
+    let margins = |current: Option<u32>, other: Option<u32>, least: u32| {
+        let (Some(current), Some(other)) = (current, other) else {
+            return 0.0;
+        };
+        let margin = least.max(current / 100 * MARGIN_PERCENT);
+        (f64::from(current) - f64::from(other)) / f64::from(margin)
+    };
+    let whole = margins(current.cost_us, other.cost_us, MARGIN_US);
+    let recent = margins(current.recent_us, other.recent_us, RECENT_MARGIN_US);
+    if recent > 1.0 {
+        whole.max(recent).min(FASTEST)
+    } else {
+        whole.min(1.0)
     }
 }
 
@@ -412,10 +458,96 @@ struct Candidate {
 struct Link {
     index: u32,
     socket: OwnedFd,
+    history: History,
+}
+
+/// What one link has answered.
+#[derive(Default)]
+struct History {
     /// By target.
     samples: HashMap<Ipv4Addr, Samples>,
+    /// The newest replies of all targets, newest last.
+    recent: VecDeque<(Ipv4Addr, Option<u32>)>,
     /// Rounds in a row without any reply.
     quiet: u32,
+}
+
+impl History {
+    /// Takes in one round: the reply of each target whose turn it was, and whether anything
+    /// was heard at all.
+    fn record(&mut self, replies: &[(Ipv4Addr, Option<u32>)], heard: bool) {
+        for &(target, reply) in replies {
+            self.samples.entry(target).or_default().push(reply);
+            if self.recent.len() == RECENT {
+                self.recent.pop_front();
+            }
+            self.recent.push_back((target, reply));
+        }
+        self.quiet = if heard { 0 } else { self.quiet + 1 };
+    }
+
+    /// The typical delay plus what the losses cost. The losses are counted over all targets
+    /// together, because each one has only a few replies here.
+    fn recent_us(&self, reached: &[&Aim]) -> Option<u32> {
+        let (mut sum, mut weights, mut asked, mut lost) = (0, 0, 0, 0);
+        for aim in reached {
+            let of_target = self.recent.iter().filter(|(to, _)| *to == aim.address);
+            let mut times: Vec<u32> = Vec::new();
+            for (_, reply) in of_target {
+                asked += 1;
+                match reply {
+                    Some(time) => times.push(*time),
+                    None => lost += 1,
+                }
+            }
+            times.sort_unstable();
+            if let Some(typical) = rank(&times, 50) {
+                sum += u64::from(aim.kind.weight()) * u64::from(typical);
+                weights += u64::from(aim.kind.weight());
+            }
+        }
+        if asked < RECENT as u32 / 2 {
+            return None;
+        }
+        let typical = sum.checked_div(weights).unwrap_or(0) as u32;
+        Some(typical + lost * 100 / asked * LOSS_COST_US)
+    }
+
+    fn report(&self, interface: &str, primary: bool, reached: &[&Aim]) -> LinkReport {
+        let none = Samples::default();
+        let alive = self.quiet < DEAD_AFTER;
+        let parts: Vec<(u32, LinkReport)> = reached
+            .iter()
+            .map(|aim| {
+                let samples = self.samples.get(&aim.address).unwrap_or(&none);
+                (aim.kind.weight(), samples.report(interface, primary, alive))
+            })
+            .collect();
+        let of = |kind: TargetKind| -> Vec<&LinkReport> {
+            let pairs = reached.iter().zip(&parts);
+            pairs
+                .filter(|(aim, _)| aim.kind == kind)
+                .map(|(_, (_, part))| part)
+                .collect()
+        };
+        let near = of(TargetKind::Near);
+        let far = of(TargetKind::Far);
+        LinkReport {
+            everyday: near.first().and_then(|near| Everyday::new(near, &far)),
+            recent_us: self.recent_us(reached),
+            ..combine(interface, primary, alive, &parts)
+        }
+    }
+}
+
+/// The targets that some link reaches. One that no link reaches says nothing about the links.
+fn reached<'a>(aims: &'a [Aim], histories: &[&History]) -> Vec<&'a Aim> {
+    let answered = |aim: &&Aim| {
+        histories
+            .iter()
+            .any(|h| h.samples.get(&aim.address).is_some_and(Samples::answered))
+    };
+    aims.iter().filter(answered).collect()
 }
 
 /// Runs until the supervisor is told to quit.
@@ -460,7 +592,8 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
         }
         let aims = aims(&names);
         for link in links.values_mut() {
-            link.samples
+            link.history
+                .samples
                 .retain(|address, _| aims.iter().any(|aim| aim.address == *address));
         }
 
@@ -479,8 +612,7 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
                             Link {
                                 index: c.index,
                                 socket,
-                                samples: HashMap::new(),
-                                quiet: 0,
+                                history: History::default(),
                             },
                         );
                     }
@@ -492,42 +624,13 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
         round = round.wrapping_add(1);
         probe(&mut links, &turn(&aims, round), round);
         let primary = primary(&candidates);
-        // A target that no link reaches says nothing about the links.
-        let reached: Vec<&Aim> = aims
-            .iter()
-            .filter(|aim| {
-                links
-                    .values()
-                    .any(|l| l.samples.get(&aim.address).is_some_and(Samples::answered))
-            })
-            .collect();
-        let none = Samples::default();
+        let histories: Vec<&History> = links.values().map(|l| &l.history).collect();
+        let reached = reached(&aims, &histories);
         let mut reports: Vec<LinkReport> = links
             .iter()
             .map(|(name, link)| {
                 let primary = primary.as_deref() == Some(name);
-                let alive = link.quiet < DEAD_AFTER;
-                let parts: Vec<(u32, LinkReport)> = reached
-                    .iter()
-                    .map(|aim| {
-                        let samples = link.samples.get(&aim.address).unwrap_or(&none);
-                        (aim.kind.weight(), samples.report(name, primary, alive))
-                    })
-                    .collect();
-                let of = |wanted: &dyn Fn(&Aim) -> bool| -> Vec<&LinkReport> {
-                    let pairs = reached.iter().zip(&parts);
-                    pairs
-                        .filter(|(aim, _)| wanted(aim))
-                        .map(|(_, (_, part))| part)
-                        .collect()
-                };
-                // By address, because the near target may also be the one the user chose.
-                let near = of(&|aim| aim.address == ANCHORS[0]);
-                let far = of(&|aim| aim.kind == TargetKind::Far);
-                LinkReport {
-                    everyday: near.first().and_then(|near| Everyday::new(near, &far)),
-                    ..combine(name, primary, alive, &parts)
-                }
+                link.history.report(name, primary, &reached)
             })
             .collect();
         reports.sort_by(|a, b| a.interface.cmp(&b.interface));
@@ -544,9 +647,15 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
         if input.auto_switch
             && let Some(advice) = recommendation.take()
         {
+            let cost = |wanted: &dyn Fn(&LinkReport) -> bool| {
+                let found = reports.iter().find(|l| wanted(l));
+                found.map(|l| (l.cost_us, l.recent_us))
+            };
             info!(
                 interface = advice.interface,
                 urgent = advice.urgent,
+                from = ?cost(&|l| l.primary),
+                to = ?cost(&|l| l.interface == advice.interface),
                 "switching by itself"
             );
             shared.route_to(Some(&advice.interface));
@@ -594,7 +703,7 @@ fn probe(links: &mut HashMap<String, Link>, targets: &[Ipv4Addr], round: u16) {
                 waiting += 1;
             }
         }
-        if link.quiet > 0 && !targets.contains(&anchor) {
+        if link.history.quiet > 0 && !targets.contains(&anchor) {
             let _ = send(&link.socket, anchor, link.index, round);
         }
     }
@@ -637,15 +746,11 @@ fn probe(links: &mut HashMap<String, Link>, targets: &[Ipv4Addr], round: u16) {
         }
     }
     for (name, link) in links.iter_mut() {
-        for &target in targets {
-            let reply = answers.get(&(name.clone(), target)).copied();
-            link.samples.entry(target).or_default().push(reply);
-        }
-        link.quiet = if heard.contains(name) {
-            0
-        } else {
-            link.quiet + 1
-        };
+        let replies: Vec<(Ipv4Addr, Option<u32>)> = targets
+            .iter()
+            .map(|&target| (target, answers.get(&(name.clone(), target)).copied()))
+            .collect();
+        link.history.record(&replies, heard.contains(name));
     }
 }
 
@@ -844,6 +949,9 @@ fn primary(candidates: &[Candidate]) -> Option<String> {
 }
 
 #[cfg(test)]
+mod simulation;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -885,6 +993,21 @@ mod tests {
         assert_eq!(s.0.front(), Some(&Some(10)));
     }
 
+    /// Decides once a round from `from` to `to` seconds after the start, and gives the last
+    /// decision.
+    fn decide_through(
+        judge: &mut Judge,
+        links: &[LinkReport],
+        start: Instant,
+        (from, to): (u64, u64),
+    ) -> Option<Recommendation> {
+        (from..=to)
+            .step_by(INTERVAL.as_secs() as usize)
+            .map(|second| judge.decide(links, start + Duration::from_secs(second)))
+            .last()
+            .flatten()
+    }
+
     /// The case that an average hides: a lower typical delay that keeps spiking.
     #[test]
     fn a_steady_link_beats_a_faster_one_that_spikes() {
@@ -898,8 +1021,8 @@ mod tests {
         assert!(spiky.median_us < steady.median_us);
         assert!(spiky.cost_us > steady.cost_us);
         let mut judge = Judge::default();
-        let now = Instant::now();
-        assert_eq!(judge.decide(&[steady, spiky], now + SUSTAINED * 2), None);
+        let found = decide_through(&mut judge, &[steady, spiky], Instant::now(), (0, 120));
+        assert_eq!(found, None);
     }
 
     #[test]
@@ -910,10 +1033,9 @@ mod tests {
         ];
         let mut judge = Judge::default();
         let start = Instant::now();
-        assert_eq!(judge.decide(&links, start), None);
-        assert_eq!(judge.decide(&links, start + SUSTAINED / 2), None);
+        assert_eq!(decide_through(&mut judge, &links, start, (0, 58)), None);
         assert_eq!(
-            judge.decide(&links, start + SUSTAINED),
+            decide_through(&mut judge, &links, start, (60, 60)),
             Some(Recommendation {
                 interface: "en1".into(),
                 urgent: false
@@ -923,8 +1045,19 @@ mod tests {
             link("en0", true, &[Some(310_000); 30]),
             link("en1", false, &[Some(300_000); 30]),
         ];
-        assert_eq!(judge.decide(&close, start + SUSTAINED * 2), None);
-        assert_eq!(judge.decide(&links, start + SUSTAINED * 2), None);
+        assert_eq!(decide_through(&mut judge, &close, start, (62, 62)), None);
+    }
+
+    #[test]
+    fn the_newest_replies_have_to_agree_before_a_lead_counts_for_more() {
+        let with = |recent_us, primary, delay| LinkReport {
+            recent_us: Some(recent_us),
+            ..link("en0", primary, &[Some(delay); 30])
+        };
+        let other = with(300_000, false, 300_000);
+        assert_eq!(lead(&with(300_000, true, 900_000), &other), 1.0);
+        assert!(lead(&with(900_000, true, 900_000), &other) > CLEAR);
+        assert_eq!(lead(&with(5_000_000, true, 300_000), &other), FASTEST);
     }
 
     #[test]
@@ -942,10 +1075,16 @@ mod tests {
         ];
         let mut judge = Judge::default();
         let start = Instant::now();
-        assert_eq!(judge.decide(&wifi_ahead, start), None);
-        assert_eq!(judge.decide(&phone_ahead, start + SUSTAINED / 2), None);
         assert_eq!(
-            judge.decide(&wifi_ahead, start + SUSTAINED),
+            decide_through(&mut judge, &wifi_ahead, start, (0, 30)),
+            None
+        );
+        assert_eq!(
+            decide_through(&mut judge, &phone_ahead, start, (32, 58)),
+            None
+        );
+        assert_eq!(
+            decide_through(&mut judge, &wifi_ahead, start, (60, 60)),
             Some(Recommendation {
                 interface: "en1".into(),
                 urgent: false
@@ -1014,6 +1153,7 @@ mod tests {
                 samples: 8,
                 lost: 9,
             }),
+            recent_us: Some(10),
         };
         assert_eq!(
             serde_json::to_string(&report).unwrap(),
@@ -1049,8 +1189,7 @@ mod tests {
         ];
         let mut judge = Judge::default();
         let start = Instant::now();
-        judge.decide(&links, start);
-        assert_eq!(judge.decide(&links, start + SUSTAINED * 2), None);
+        assert_eq!(decide_through(&mut judge, &links, start, (0, 120)), None);
     }
 
     #[test]
@@ -1071,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_recommended_while_resting_or_without_a_primary() {
+    fn a_small_lead_waits_for_the_rest_to_end_and_nothing_happens_without_a_primary() {
         let links = [
             link("en0", true, &[Some(400_000); 30]),
             link("en1", false, &[Some(300_000); 30]),
@@ -1079,10 +1218,9 @@ mod tests {
         let mut judge = Judge::default();
         let start = Instant::now();
         judge.rest(start);
-        judge.decide(&links, start);
-        assert_eq!(judge.decide(&links, start + SUSTAINED), None);
-        judge.decide(&links, start + REST);
-        assert!(judge.decide(&links, start + REST + SUSTAINED).is_some());
+        assert_eq!(decide_through(&mut judge, &links, start, (0, 298)), None);
+        assert_eq!(decide_through(&mut judge, &links, start, (300, 356)), None);
+        assert!(decide_through(&mut judge, &links, start, (358, 360)).is_some());
         let none = [link("en1", false, &[Some(300_000); 30])];
         assert_eq!(Judge::default().decide(&none, start), None);
     }
