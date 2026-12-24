@@ -357,6 +357,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
 
 [[package]]
+name = "pivot-links"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
+name = "pivot-windows"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "pivot-links",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.107"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -543,6 +564,7 @@ dependencies = [
  "futures-lite",
  "libc",
  "nusb",
+ "pivot-links",
  "serde",
  "serde_json",
  "signal-hook",

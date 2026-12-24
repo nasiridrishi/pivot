@@ -36,6 +36,11 @@ To remove everything, settings and logs included:
 "$HOME/Library/Application Support/andeth/bin/pivot" uninstall
 ```
 
+## Windows
+
+An early command-line version compares and switches connections on Windows 11:
+[docs/WINDOWS.md](docs/WINDOWS.md).
+
 ## Test
 
 ```bash

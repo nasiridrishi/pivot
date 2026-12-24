@@ -1,0 +1,9 @@
+# Builds the Windows program on a Mac with llvm-mingw, whose bin folder has to be on the PATH.
+# Without crt-static the program needs a libunwind.dll that Windows does not have.
+[target.aarch64-pc-windows-gnullvm]
+linker = "aarch64-w64-mingw32-clang"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"
+rustflags = ["-C", "target-feature=+crt-static"]
