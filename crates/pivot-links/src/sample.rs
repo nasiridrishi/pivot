@@ -127,11 +127,13 @@ fn is_expected(header: &[u8], bytes: u32) -> bool {
 }
 
 /// A server sends the first bytes in a few steps, each waiting for the last to be confirmed.
-/// On a far one that alone takes longer than a slow line would, so it is taken off.
+/// On a far one that alone takes longer than a slow line would, so it is taken off. That is at
+/// most half of the time, since on a slow line the waiting and the moving overlap.
 fn speed(bytes: usize, took: Duration, distance: Duration) -> u64 {
     let waiting = distance * if bytes > 64 * 1024 { 3 } else { 2 };
     let moving = took
         .saturating_sub(waiting)
+        .max(took / 2)
         .max(Duration::from_millis(1))
         .as_secs_f64();
     (bytes as f64 * 8. / moving) as u64
@@ -182,7 +184,8 @@ mod tests {
     #[test]
     fn distance_does_not_make_a_line_slow() {
         let ms = Duration::from_millis;
-        assert!(speed(65536, ms(420), ms(200)) > 20_000_000);
+        assert!(speed(131_072, ms(620), ms(200)) > 3_000_000);
+        assert!(speed(131_072, ms(700), ms(60)) < 3_000_000);
         assert_eq!(speed(65536, ms(1000), ms(0)), 524_288);
     }
 }

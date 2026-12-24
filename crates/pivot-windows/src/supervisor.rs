@@ -248,17 +248,22 @@ pub fn run(shared: &Arc<Shared>, mut tell: impl FnMut(&Status)) -> anyhow::Resul
                     // Someone who chooses for themselves is not helped by it, and it takes data.
                     settings.automatic && settings.check_speed
                 };
+                let links: Vec<(Candidate, Flow)> = adapters
+                    .iter()
+                    .map(|a| (a.candidate.clone(), a.flow()))
+                    .collect();
                 let faster = if checks {
-                    let links: Vec<(Candidate, Flow)> = adapters
-                        .iter()
-                        .map(|a| (a.candidate.clone(), a.flow()))
-                        .collect();
                     pace.round(&links, &mut reports, Instant::now())
                 } else {
                     pace.stop();
                     None
                 };
-                let steadier = judge.decide(&without_slow(&reports), Instant::now());
+                let steadier = judge
+                    .decide(&without_slow(&reports), Instant::now())
+                    .filter(|advice| {
+                        let now = Instant::now();
+                        !checks || advice.urgent || pace.allows(&advice.interface, &links, now)
+                    });
                 let advice = faster.map(Recommendation::faster).or(steadier);
                 if publish(shared, &adapters, reports, advice) {
                     judge.rest(Instant::now());

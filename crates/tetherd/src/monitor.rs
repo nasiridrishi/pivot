@@ -120,12 +120,13 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
                 || primary.as_deref() == Some(interface)
         };
         // Someone who chooses for themselves is not helped by it, and it takes data.
-        let faster = if input.auto_switch && input.check_speed {
-            let links: Vec<(Candidate, Flow)> = candidates
-                .iter()
-                .filter(|c| allowed(&c.name))
-                .map(|c| (c.clone(), flows.get(&c.name).copied().unwrap_or_default()))
-                .collect();
+        let checks = input.auto_switch && input.check_speed;
+        let links: Vec<(Candidate, Flow)> = candidates
+            .iter()
+            .filter(|c| allowed(&c.name))
+            .map(|c| (c.clone(), flows.get(&c.name).copied().unwrap_or_default()))
+            .collect();
+        let faster = if checks {
             pace.round(&links, &mut reports, Instant::now())
         } else {
             pace.stop();
@@ -135,7 +136,9 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
             .into_iter()
             .filter(|l| allowed(&l.interface))
             .collect();
-        let steadier = judge.decide(&eligible, Instant::now());
+        let steadier = judge.decide(&eligible, Instant::now()).filter(|advice| {
+            !checks || advice.urgent || pace.allows(&advice.interface, &links, Instant::now())
+        });
         let mut recommendation = faster.map(Recommendation::faster).or(steadier);
         if input.auto_switch
             && let Some(advice) = recommendation.take()

@@ -16,10 +16,11 @@ use tracing::info;
 use crate::sample::{self, Sample};
 use crate::{Candidate, ENOUGH, LinkReport};
 
-/// Bits per second below which a link is slow. Pages open slowly and video stops.
-const SLOW: u64 = 2_000_000;
+/// Bits per second below which a link is slow. A line that its provider holds to 1 Mbit/s was
+/// seen to reach almost twice that for a moment.
+const SLOW: u64 = 3_000_000;
 /// What the computer's own traffic has to reach to show that the link is not slow.
-const PROVEN: u64 = 4_000_000;
+const PROVEN: u64 = 5_000_000;
 /// How many times as fast another link has to be to be worth the switch.
 const WORTH: u64 = 3;
 /// The least it has to carry even then.
@@ -46,6 +47,10 @@ const LATEST: Duration = Duration::from_secs(60 * 60);
 /// Before a slow link is tried again. Each that finds it slow still doubles it.
 const AGAIN: Duration = Duration::from_secs(60 * 60);
 const RARELY: Duration = Duration::from_secs(6 * 60 * 60);
+/// How long a link that was fast enough counts as that.
+const TRUSTED: Duration = Duration::from_secs(60 * 60);
+/// How long a switch waits for a look at the other link.
+const HELD: Duration = Duration::from_secs(10);
 
 /// Bytes since the interface came up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -64,8 +69,13 @@ struct Mark {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Check {
-    InUse { link: String, others: Vec<String> },
+    InUse {
+        link: String,
+        others: Vec<String>,
+    },
     Again(String),
+    /// Of a link that is about to be used for its better pings.
+    Before(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +99,10 @@ pub struct Pace {
     looked: Option<Instant>,
     gap: Option<Duration>,
     marks: HashMap<String, Mark>,
+    /// When each link was last known to be fast enough.
+    trusted: HashMap<String, Instant>,
+    /// The switch that waits for a look, and since when.
+    held: Option<(String, Instant)>,
     running: Option<(Check, Receiver<Found>)>,
 }
 
@@ -114,6 +128,28 @@ impl Pace {
             report.limited_bps = self.limit(&report.interface);
         }
         better.filter(|better| known.iter().any(|l| l.interface == *better && l.alive))
+    }
+
+    /// Whether to follow advice that rests on pings alone. If nothing is known of the other
+    /// link's speed, the answer is no until a look at it has shown that it is not a slow one.
+    pub fn allows(&mut self, to: &str, links: &[(Candidate, Flow)], now: Instant) -> bool {
+        // A slow link is advised only if all are.
+        let known =
+            self.limit(to).is_some() || self.trusted.get(to).is_some_and(|&at| now - at < TRUSTED);
+        let since = match &self.held {
+            Some((held, since)) if held == to => *since,
+            _ => now,
+        };
+        if known || now - since >= HELD {
+            self.held = None;
+            return true;
+        }
+        self.held = Some((to.to_owned(), since));
+        if self.running.is_none() {
+            let links = links.iter().map(|(link, _)| link.clone()).collect();
+            self.start(Check::Before(to.to_owned()), links);
+        }
+        false
     }
 
     /// Forgets everything, and stops looking until the next round.
@@ -160,6 +196,9 @@ impl Pace {
             .push_back((rate(received), rate(received + sent)));
         if rate(received) >= PROVEN {
             self.gap = None;
+            if let Some(link) = &self.in_use {
+                self.trusted.insert(link.clone(), now);
+            }
             if let Some(mark) = self.in_use.as_ref().and_then(|l| self.marks.get_mut(l)) {
                 mark.speed = None;
             }
@@ -241,16 +280,19 @@ impl Pace {
                 self.gap = Some((gap * 2).min(LATEST));
                 link
             }
-            Check::Again(link) => link,
+            Check::Again(link) | Check::Before(link) => link,
         };
         let (speed, others) = match found {
             Found::Unclear => {
                 if let Some(mark) = self.marks.get_mut(&link) {
                     mark.tried = now;
                 }
+                // Nothing speaks against it, and it must not be held up for ever.
+                self.trusted.insert(link, now);
                 return None;
             }
             Found::Fine => {
+                self.trusted.insert(link.clone(), now);
                 if let Some(mark) = self.marks.get_mut(&link) {
                     mark.speed = None;
                 }
@@ -264,6 +306,8 @@ impl Pace {
         for (other, speed) in &others {
             if *speed < SLOW {
                 self.mark(other, *speed, now);
+            } else {
+                self.trusted.insert(other.clone(), now);
             }
         }
         others
@@ -274,6 +318,7 @@ impl Pace {
     }
 
     fn mark(&mut self, link: &str, speed: u64, now: Instant) {
+        self.trusted.remove(link);
         let before = self.marks.get(link).map(|mark| mark.wait);
         let wait = before.map_or(AGAIN, |wait| (wait * 2).min(RARELY));
         let mark = Mark {
@@ -298,7 +343,8 @@ pub fn without_slow(reports: &[LinkReport]) -> Vec<LinkReport> {
 
 fn perform(check: &Check, take: impl Fn(&str, u32) -> Sample) -> Found {
     let (link, others) = match check {
-        Check::InUse { link, others } => (link, others),
+        Check::InUse { link, others } => (link, others.as_slice()),
+        Check::Before(link) => (link, [].as_slice()),
         Check::Again(link) => {
             return match take(link, AMENDS) {
                 Sample::Speed(speed) if speed >= SLOW => Found::Fine,
@@ -507,6 +553,37 @@ mod tests {
         world.speeds.insert("wifi", 50_000_000);
         assert!(world.run(7 * 60 * MINUTE).is_some());
         assert_eq!(world.in_use, "wifi");
+    }
+
+    #[test]
+    fn better_pings_do_not_lead_to_a_link_that_turns_out_slow() {
+        let mut pace = Pace::default();
+        let start = Instant::now();
+        // As if a look were under way, so that none goes out to the network.
+        let look = |pace: &mut Pace| {
+            let (found, running) = channel();
+            pace.running = Some((Check::Before("cable".into()), running));
+            found
+        };
+        let found = look(&mut pace);
+        assert!(!pace.allows("cable", &[], start));
+        let slow = Found::Slow {
+            speed: 300_000,
+            others: Vec::new(),
+        };
+        found.send(slow).unwrap();
+        assert_eq!(pace.finished(start + ROUND), None);
+        assert_eq!(pace.limit("cable"), Some(300_000));
+
+        let mut pace = Pace::default();
+        let found = look(&mut pace);
+        assert!(!pace.allows("cable", &[], start));
+        found.send(Found::Fine).unwrap();
+        pace.finished(start + ROUND);
+        assert!(pace.allows("cable", &[], start + ROUND));
+        let _found = look(&mut pace);
+        assert!(!pace.allows("cable", &[], start + 2 * TRUSTED));
+        assert!(pace.allows("cable", &[], start + 2 * TRUSTED + HELD));
     }
 
     #[test]

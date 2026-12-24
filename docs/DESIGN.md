@@ -67,13 +67,16 @@ itself, it also leaves a connection that carries too little, unless that is turn
 settings.
 
 - **It watches first.** Each round reads how much the connection in use has moved, which costs
-  nothing. Anything above 4 Mbit/s shows that the line is fine.
+  nothing. Anything above 5 Mbit/s shows that the line is fine.
 - **It downloads only on suspicion.** If less has moved for 20 seconds of the last 30, though
   something was moving, it downloads 64 KB from Cloudflare's speed test, and 128 KB more if that
   came slowly. The clock starts at the first byte, and a slow download is given up after three
   seconds.
-- **It leaves** a line below 2 Mbit/s for one that is at least three times as fast, which takes
+- **It leaves** a line below 3 Mbit/s for one that is at least three times as fast, which takes
   64 KB on each of the others to find out.
+- **It looks before it moves.** Before a switch for better pings it downloads 64 KB over the other
+  connection, unless that was fast enough within the last hour. It does not wait for this when the
+  connection in use has stopped answering.
 - **It does not go back** to a slow line for its quick answers, unless nothing else works. The
   line is tried with 256 KB after an hour, and then ever less often, down to every six hours.
 
