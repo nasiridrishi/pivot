@@ -21,12 +21,19 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 use crate::order::{Family, Metric, Saved, System};
+use crate::status::Medium;
 use crate::store;
 
 pub struct Adapter {
     /// The name is the one that Windows shows, such as `Wi-Fi`.
     pub candidate: Candidate,
     pub luid: u64,
+    pub medium: Medium,
+    /// In bits per second.
+    pub link_speed: u64,
+    /// Bytes since the adapter came up.
+    pub received: u64,
+    pub sent: u64,
 }
 
 /// Physical adapters that are up and have an IPv4 address and a gateway.
@@ -99,16 +106,27 @@ pub fn adapters() -> io::Result<Vec<Adapter>> {
         }
         // A VPN's adapter may call itself Ethernet, but is no hardware. Neither is the one
         // that Hyper-V puts in place of the real adapter when it shares it.
-        if !is_hardware(luid)? && !description.starts_with("Hyper-V Virtual Ethernet Adapter") {
+        let Some(row) = interface(luid)? else {
+            continue;
+        };
+        let is_hardware = row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
+        if !is_hardware && !description.starts_with("Hyper-V Virtual Ethernet Adapter") {
             continue;
         }
+        let is_mobile = matches!(entry.IfType, IF_TYPE_WWANPP | IF_TYPE_WWANPP2);
+        let is_wifi = entry.IfType == IF_TYPE_IEEE80211;
         found.push(Adapter {
+            medium: Medium::of(is_wifi, is_mobile, &name, &description),
             candidate: Candidate {
                 name,
                 index,
                 address,
             },
             luid,
+            // What a phone on a cable gives is the speed of the cable, not of its radio.
+            link_speed: row.ReceiveLinkSpeed,
+            received: row.InOctets,
+            sent: row.OutOctets,
         });
     }
     Ok(found)
@@ -140,15 +158,15 @@ unsafe fn text(start: *const u16) -> String {
     }
 }
 
-fn is_hardware(luid: u64) -> io::Result<bool> {
+fn interface(luid: u64) -> io::Result<Option<MIB_IF_ROW2>> {
     // SAFETY: the row is plain data, for which all zeroes is a valid value.
     let mut row: MIB_IF_ROW2 = unsafe { std::mem::zeroed() };
     row.InterfaceLuid = NET_LUID_LH { Value: luid };
     // SAFETY: the row is live and names the interface.
     let status = unsafe { GetIfEntry2(&mut row) };
     match status {
-        NO_ERROR => Ok(row.InterfaceAndOperStatusFlags._bitfield & 1 != 0),
-        ERROR_FILE_NOT_FOUND | ERROR_NOT_FOUND => Ok(false),
+        NO_ERROR => Ok(Some(row)),
+        ERROR_FILE_NOT_FOUND | ERROR_NOT_FOUND => Ok(None),
         _ => Err(error(status)),
     }
 }

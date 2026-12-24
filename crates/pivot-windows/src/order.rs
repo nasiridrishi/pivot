@@ -57,23 +57,54 @@ impl<S: System> Order<S> {
         Self { system, saved }
     }
 
-    pub fn is_changed(&self) -> bool {
-        !self.saved.is_empty()
+    /// Keeps one connection ahead of the others that are present, or leaves the choice to
+    /// Windows when it is nothing or is not present. Adapters come and go, and one that has
+    /// come back has its own metric again, so this is for calling again and again.
+    pub fn keep(&mut self, chosen: Option<u64>, present: &[u64]) -> io::Result<()> {
+        match chosen.filter(|chosen| present.contains(chosen)) {
+            Some(chosen) if self.holds(chosen, present)? => Ok(()),
+            Some(chosen) => self.choose(chosen, present),
+            None if self.saved.iter().any(|s| present.contains(&s.luid)) => self.reset(),
+            None => Ok(()),
+        }
+    }
+
+    fn holds(&self, chosen: u64, others: &[u64]) -> io::Result<bool> {
+        for family in [Family::V4, Family::V6] {
+            let Some(least) = self.behind(chosen, family)? else {
+                continue;
+            };
+            for &luid in others.iter().filter(|&&luid| luid != chosen) {
+                if let Some(metric) = self.system.metric(luid, family)?
+                    && metric.value < least
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(!self.saved.iter().any(|saved| saved.luid == chosen))
+    }
+
+    /// The least metric that keeps another interface behind the chosen one. Nothing if the
+    /// chosen one cannot carry the family.
+    fn behind(&self, chosen: u64, family: Family) -> io::Result<Option<u32>> {
+        let metric = self.system.metric(chosen, family)?;
+        let route = self.system.route_metric(chosen, family)?;
+        Ok(metric
+            .zip(route)
+            .map(|(metric, route)| RAISED.max(metric.value + route + GAP)))
     }
 
     /// Puts one connection ahead of the others.
     pub fn choose(&mut self, chosen: u64, others: &[u64]) -> io::Result<()> {
         self.restore(|saved| saved.luid == chosen)?;
         for family in [Family::V4, Family::V6] {
-            let (Some(metric), Some(route)) = (
-                self.system.metric(chosen, family)?,
-                self.system.route_metric(chosen, family)?,
-            ) else {
+            let Some(value) = self.behind(chosen, family)? else {
                 continue;
             };
             let raised = Metric {
                 automatic: false,
-                value: RAISED.max(metric.value + route + GAP),
+                value,
             };
             for &luid in others.iter().filter(|&&luid| luid != chosen) {
                 self.raise(luid, family, raised)?;
@@ -238,7 +269,7 @@ mod tests {
         let mut later = Order::new(order.system, stored);
         later.reset().unwrap();
         assert_eq!(later.system.metrics, system().metrics);
-        assert!(!later.is_changed() && later.system.stored.is_empty());
+        assert!(later.saved.is_empty() && later.system.stored.is_empty());
     }
 
     #[test]
@@ -262,11 +293,11 @@ mod tests {
         order.choose(WIFI, &[ETHERNET]).unwrap();
         let gone = order.system.metrics.remove(&(ETHERNET, false)).unwrap();
         order.reset().unwrap();
-        assert!(order.is_changed());
+        assert!(!order.saved.is_empty());
         order.system.metrics.insert((ETHERNET, false), gone);
         order.reset().unwrap();
         assert_eq!(order.system.metrics[&(ETHERNET, false)], automatic(25));
-        assert!(!order.is_changed());
+        assert!(order.saved.is_empty());
     }
 
     #[test]
@@ -276,6 +307,39 @@ mod tests {
         order.system.refuses = true;
         assert!(order.reset().is_err());
         assert_eq!(order.system.stored.len(), 2);
+    }
+
+    #[test]
+    fn an_adapter_that_comes_back_is_put_behind_again() {
+        let mut order = Order::new(system(), Vec::new());
+        let present = [ETHERNET, WIFI, PHONE];
+        order.keep(Some(WIFI), &present).unwrap();
+        for v6 in [false, true] {
+            order.system.metrics.insert((PHONE, v6), automatic(5));
+        }
+        order.keep(Some(WIFI), &present).unwrap();
+        assert_eq!(ranking(&order.system, false)[..2], [VPN, WIFI]);
+        order.reset().unwrap();
+        assert_eq!(order.system.metrics[&(PHONE, false)], automatic(35));
+    }
+
+    #[test]
+    fn the_choice_is_left_to_windows_while_the_chosen_one_is_gone() {
+        let mut order = Order::new(system(), Vec::new());
+        order.keep(Some(WIFI), &[ETHERNET, WIFI, PHONE]).unwrap();
+        order.keep(Some(WIFI), &[ETHERNET, PHONE]).unwrap();
+        assert_eq!(order.system.metrics, system().metrics);
+        order.keep(Some(WIFI), &[ETHERNET, WIFI, PHONE]).unwrap();
+        assert_eq!(ranking(&order.system, false)[..2], [VPN, WIFI]);
+    }
+
+    #[test]
+    fn keeping_what_already_holds_changes_nothing() {
+        let mut order = Order::new(system(), Vec::new());
+        order.keep(Some(WIFI), &[ETHERNET, WIFI]).unwrap();
+        order.system.refuses = true;
+        order.keep(Some(WIFI), &[ETHERNET, WIFI]).unwrap();
+        assert!(order.keep(Some(ETHERNET), &[ETHERNET, WIFI]).is_err());
     }
 
     /// Without its own IPv6 route the chosen connection cannot carry IPv6, so the others'

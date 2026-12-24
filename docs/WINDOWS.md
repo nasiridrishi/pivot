@@ -1,16 +1,37 @@
 # Pivot for Windows
 
-A command-line program so far: no tray app, no service and no installer. It measures and
-chooses exactly as the Mac's `tetherd` does, with the same code, `crates/pivot-links`; see
+A service that measures and switches, and a tray app with the same panel as the Mac's. The
+choosing is the Mac's own code, `crates/pivot-links`; see
 [Comparing connections](DESIGN.md#comparing-connections).
+
+## Install
+
+Put `pivot.exe` and `PivotTray.exe` in one folder, and run this there in a terminal that was
+started as administrator:
+
+```powershell
+.\pivot.exe install
+```
+
+The programs go to `C:\Program Files\Pivot`, and the icon appears beside the clock, at first
+behind the arrow there. It measures from the start, and switches by itself once the wand is on.
+The programs are not signed, so Windows may warn of them.
+
+To remove it, use the installed apps in Windows' Settings, or run
+`& "C:\Program Files\Pivot\pivot.exe" uninstall` as administrator.
+
+## Commands
 
 | Command | What it does | Administrator |
 |---|---|---|
-| `pivot links` | Measures every connection for 20 seconds and compares them | No |
-| `pivot run` | Keeps measuring and switches by itself until Ctrl+C | Yes |
-| `pivot run --dry-run` | Says what it would switch to | No |
-| `pivot switch Wi-Fi` | Puts one connection first until Windows restarts | Yes |
-| `pivot switch auto` | Leaves the choice to Windows again | Yes |
+| `pivot status` | Says what the service measures and does | No |
+| `pivot switch best` | Turns the wand on | No |
+| `pivot switch Wi-Fi` | Puts one connection first, and turns the wand off | No |
+| `pivot switch auto` | Leaves the choice to Windows again | No |
+| `pivot links` | Measures for 20 seconds without the service | No |
+| `pivot run` | Switches by itself without the service, until Ctrl+C | Yes |
+
+Without the service `pivot switch` needs an administrator, and lasts until Windows restarts.
 
 ## How it works
 
@@ -22,9 +43,16 @@ chooses exactly as the Mac's `tetherd` does, with the same code, `crates/pivot-l
   and leaves the chosen one's alone, for IPv4 and IPv6. Lowering the chosen one's could put it
   ahead of a VPN's route.
 - **Putting it back.** The old metrics are written to the registry before the first change,
-  under `HKLM\SOFTWARE\Pivot`, where only administrators can write. `run` restores them when
-  it stops, and when it starts, in case it was killed. Windows forgets the change when it
+  under `HKLM\SOFTWARE\Pivot`, where only administrators can write. They are restored when the
+  service stops, and when it starts, in case it was killed. Windows forgets the change when it
   restarts, and the key goes with it.
+- **Adapters that come and go.** Each round checks that the chosen connection still comes
+  first, since an adapter that was unplugged comes back with its own metric. While the chosen
+  one is gone, the choice is left to Windows.
+- **Service and tray app.** The service runs as the system's account without its privileges.
+  The tray app has no rights of its own and talks to the service over a named pipe, one line of
+  JSON each way. Anyone who is signed in at the computer or over Remote Desktop can switch;
+  nobody can from another computer.
 - **Which connections.** Physical Ethernet, Wi-Fi and mobile adapters that are up and have an
   IPv4 gateway, and the adapter that Hyper-V puts in place of a real one it shares. Other
   virtual adapters, such as a VPN's, are left out.
@@ -44,7 +72,8 @@ rustup target add x86_64-pc-windows-gnullvm
 cargo build --release -p pivot-windows --target x86_64-pc-windows-gnullvm
 ```
 
-The program is `target/x86_64-pc-windows-gnullvm/release/pivot-windows.exe`; rename it to
-`pivot.exe`. For an ARM PC, use `aarch64` in place of `x86_64`.
+In `target/x86_64-pc-windows-gnullvm/release`, rename `pivot-windows.exe` to `pivot.exe` and
+`pivot-tray.exe` to `PivotTray.exe`. For an ARM PC, use `aarch64` in place of `x86_64`.
 
-Tested only in a Windows 11 virtual machine with two network adapters.
+Tested in a Windows 11 virtual machine with two network adapters, and on a PC that shares its
+Ethernet and Wi-Fi through Hyper-V. Not tried: Windows 10, and a tethered phone.

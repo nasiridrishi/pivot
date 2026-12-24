@@ -1,96 +1,64 @@
-//! The metrics that were changed, kept where a later run finds them.
+//! What a later run has to know: the metrics that were changed, and what the user chose.
 //!
-//! They are in the registry because only administrators can write to this part of it. Anyone
+//! It is in the registry because only administrators can write to these parts of it. Anyone
 //! can make a folder in `ProgramData`, and could have an administrator's run write through it
-//! to another place. The key is volatile: it is gone when Windows restarts, as are the
-//! changes that it is there to undo.
+//! to another place.
 
 use std::io;
-use std::ptr::{null, null_mut};
 
 use anyhow::Context;
-use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, NO_ERROR};
-use windows_sys::Win32::System::Registry::{
-    HKEY, HKEY_LOCAL_MACHINE, KEY_SET_VALUE, REG_BINARY, REG_OPTION_VOLATILE, RRF_RT_REG_BINARY,
-    RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegGetValueW, RegSetValueExW,
-};
-use windows_sys::core::{PCWSTR, w};
 
 use crate::order::Saved;
+use crate::registry::{self, Kind};
 
-const KEY: PCWSTR = w!("SOFTWARE\\Pivot");
-const VALUE: PCWSTR = w!("ChangedMetrics");
+/// Volatile: it is gone when Windows restarts, as are the changes that it is there to undo.
+const CHANGED: &str = r"SOFTWARE\Pivot";
+const METRICS: &str = "ChangedMetrics";
 
-fn checked(status: u32) -> io::Result<()> {
-    match status {
-        NO_ERROR => Ok(()),
-        _ => Err(io::Error::from_raw_os_error(status as i32)),
-    }
-}
+/// Where a service keeps its settings. Removing the service removes them.
+const SETTINGS: &str = r"SYSTEM\CurrentControlSet\Services\Pivot\Parameters";
+const AUTOMATIC: &str = "Automatic";
+const CHOSEN: &str = "Chosen";
 
 pub fn write(saved: &[Saved]) -> io::Result<()> {
     if saved.is_empty() {
-        // SAFETY: the name is live and ends with a zero.
-        return match unsafe { RegDeleteKeyW(HKEY_LOCAL_MACHINE, KEY) } {
-            ERROR_FILE_NOT_FOUND => Ok(()),
-            status => checked(status),
-        };
+        return registry::remove_key(CHANGED);
     }
     let bytes = serde_json::to_vec(saved)?;
-    let mut key: HKEY = null_mut();
-    // SAFETY: the names are live and end with a zero, the bytes are live and of the stated
-    // size, and the key is closed once and only if it was opened.
-    unsafe {
-        checked(RegCreateKeyExW(
-            HKEY_LOCAL_MACHINE,
-            KEY,
-            0,
-            null(),
-            REG_OPTION_VOLATILE,
-            KEY_SET_VALUE,
-            null(),
-            &mut key,
-            null_mut(),
-        ))?;
-        let status = RegSetValueExW(
-            key,
-            VALUE,
-            0,
-            REG_BINARY,
-            bytes.as_ptr(),
-            bytes.len() as u32,
-        );
-        RegCloseKey(key);
-        checked(status)
-    }
+    registry::write(CHANGED, true, METRICS, Kind::Binary, &bytes)
 }
 
 /// The metrics that an earlier run changed and did not put back.
 pub fn read() -> anyhow::Result<Vec<Saved>> {
-    let mut bytes = vec![0u8; 4096];
-    loop {
-        let mut size = bytes.len() as u32;
-        // SAFETY: the names are live and end with a zero, and the buffer is live and of the
-        // stated size.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_LOCAL_MACHINE,
-                KEY,
-                VALUE,
-                RRF_RT_REG_BINARY,
-                null_mut(),
-                bytes.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        match status {
-            ERROR_FILE_NOT_FOUND => return Ok(Vec::new()),
-            ERROR_MORE_DATA => bytes.resize(bytes.len() * 2, 0),
-            _ => {
-                checked(status).context("the changed metrics cannot be read")?;
-                return serde_json::from_slice(&bytes[..size as usize])
-                    .context("the changed metrics cannot be understood");
-            }
+    let bytes = registry::read(CHANGED, METRICS, Kind::Binary)
+        .context("the changed metrics cannot be read")?;
+    bytes.map_or(Ok(Vec::new()), |bytes| {
+        serde_json::from_slice(&bytes).context("the changed metrics cannot be understood")
+    })
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settings {
+    pub automatic: bool,
+    pub chosen: Option<String>,
+}
+
+impl Settings {
+    pub fn read() -> io::Result<Self> {
+        let automatic = registry::read(SETTINGS, AUTOMATIC, Kind::Number)?;
+        let chosen = registry::read(SETTINGS, CHOSEN, Kind::Binary)?;
+        Ok(Self {
+            automatic: automatic.is_some_and(|n| n.iter().any(|&byte| byte != 0)),
+            chosen: chosen.and_then(|name| String::from_utf8(name).ok()),
+        })
+    }
+
+    pub fn write(&self) -> io::Result<()> {
+        let automatic = u32::from(self.automatic).to_ne_bytes();
+        registry::write(SETTINGS, false, AUTOMATIC, Kind::Number, &automatic)?;
+        match &self.chosen {
+            Some(name) => registry::write(SETTINGS, false, CHOSEN, Kind::Binary, name.as_bytes()),
+            None => registry::remove_value(SETTINGS, CHOSEN),
         }
     }
 }

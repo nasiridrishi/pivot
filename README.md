@@ -38,7 +38,7 @@ To remove everything, settings and logs included:
 
 ## Windows
 
-An early command-line version compares and switches connections on Windows 11:
+There is a version for Windows 11 with the same panel in the tray:
 [docs/WINDOWS.md](docs/WINDOWS.md).
 
 ## Test
