@@ -2,10 +2,8 @@
 
 use std::io;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
 use std::ptr::null_mut;
 
-use anyhow::Context;
 use pivot_links::Candidate;
 use windows_sys::Win32::Foundation::{
     ERROR_BUFFER_OVERFLOW, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_NOT_FOUND, NO_ERROR,
@@ -23,6 +21,7 @@ use windows_sys::Win32::Networking::WinSock::{
 };
 
 use crate::order::{Family, Metric, Saved, System};
+use crate::store;
 
 pub struct Adapter {
     /// The name is the one that Windows shows, such as `Wi-Fi`.
@@ -243,35 +242,6 @@ impl System for Windows {
     }
 
     fn save(&mut self, saved: &[Saved]) -> io::Result<()> {
-        let path = saved_path();
-        if saved.is_empty() {
-            return match std::fs::remove_file(path) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            };
-        }
-        if let Some(folder) = path.parent() {
-            std::fs::create_dir_all(folder)?;
-        }
-        // Renamed into place, so that a crash leaves the old list or the new one.
-        let new = path.with_extension("new");
-        std::fs::write(&new, serde_json::to_vec_pretty(saved)?)?;
-        std::fs::rename(new, path)
-    }
-}
-
-fn saved_path() -> PathBuf {
-    let folder = std::env::var_os("ProgramData").unwrap_or_else(|| r"C:\ProgramData".into());
-    PathBuf::from(folder).join("Pivot").join("metrics.json")
-}
-
-/// The metrics that an earlier run changed and did not put back.
-pub fn saved() -> anyhow::Result<Vec<Saved>> {
-    let path = saved_path();
-    match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("{} cannot be read", path.display())),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e).with_context(|| format!("{} cannot be read", path.display())),
+        store::write(saved)
     }
 }

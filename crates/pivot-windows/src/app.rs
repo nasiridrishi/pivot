@@ -13,9 +13,9 @@ use pivot_links::{
 };
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 
-use crate::adapters::{Adapter, Windows, adapters, saved};
+use crate::adapters::{Adapter, Windows, adapters};
 use crate::order::Order;
-use crate::ping;
+use crate::{ping, store};
 
 #[derive(Parser)]
 #[command(
@@ -225,7 +225,7 @@ fn run(dry_run: bool) -> anyhow::Result<()> {
     if unsafe { SetConsoleCtrlHandler(Some(stop), 1) } == 0 {
         return Err(io::Error::last_os_error()).context("Ctrl+C cannot be handled");
     }
-    let mut order = Order::new(Windows, if dry_run { Vec::new() } else { saved()? });
+    let mut order = Order::new(Windows, if dry_run { Vec::new() } else { store::read()? });
     if order.is_changed() {
         changed(order.reset())?;
     }
@@ -283,7 +283,7 @@ fn watch(order: &mut Order<Windows>, dry_run: bool) -> anyhow::Result<()> {
 }
 
 fn switch(name: &str) -> anyhow::Result<()> {
-    let mut order = Order::new(Windows, saved()?);
+    let mut order = Order::new(Windows, store::read()?);
     if name.eq_ignore_ascii_case("auto") {
         changed(order.reset())?;
         println!("Windows chooses again");

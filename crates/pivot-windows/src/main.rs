@@ -10,6 +10,8 @@ mod adapters;
 mod app;
 #[cfg(windows)]
 mod ping;
+#[cfg(windows)]
+mod store;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

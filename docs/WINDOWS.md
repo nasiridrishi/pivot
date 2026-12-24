@@ -21,9 +21,10 @@ chooses exactly as the Mac's `tetherd` does, with the same code, `crates/pivot-l
   interface's metric add up to the least. Pivot raises the metrics of the other connections
   and leaves the chosen one's alone, for IPv4 and IPv6. Lowering the chosen one's could put it
   ahead of a VPN's route.
-- **Putting it back.** The old metrics are written to `%ProgramData%\Pivot\metrics.json`
-  before the first change. `run` restores them when it stops, and when it starts, in case it
-  was killed. Windows also forgets the change when it restarts.
+- **Putting it back.** The old metrics are written to the registry before the first change,
+  under `HKLM\SOFTWARE\Pivot`, where only administrators can write. `run` restores them when
+  it stops, and when it starts, in case it was killed. Windows forgets the change when it
+  restarts, and the key goes with it.
 - **Which connections.** Physical Ethernet, Wi-Fi and mobile adapters that are up and have an
   IPv4 gateway, and the adapter that Hyper-V puts in place of a real one it shares. Other
   virtual adapters, such as a VPN's, are left out.
