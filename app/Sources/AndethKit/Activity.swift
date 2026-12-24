@@ -26,8 +26,8 @@ public enum Activity: CaseIterable, Sendable {
     /// The most that each rating from 5 down to 2 allows. Beyond the last is a 1.
     private typealias Limits = [Double]
 
-    /// These are this app's own choices. Speed is not among them because it is not measured,
-    /// so a steady but slow connection can rate too high for streaming.
+    /// These are this app's own choices. The speed is known only of a connection that was found
+    /// too slow.
     private var limits: (slowMs: Limits, jitterMs: Limits?, lostPercent: Limits) {
         switch self {
         case .browsing: ([100, 200, 400, 700], nil, [1, 3, 6, 12])
@@ -41,6 +41,7 @@ public enum Activity: CaseIterable, Sendable {
     /// is no better for having a short delay.
     public func rating(of link: LinkReport) -> Int? {
         guard link.alive, let use = link.everyday, use.samples > 0 else { return nil }
+        if link.limitedBps != nil, self != .gaming { return 1 }
         let limits = limits
         let lost = Double(use.lost) * 100 / Double(use.samples)
         var ratings = [

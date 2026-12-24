@@ -205,7 +205,7 @@ fn run() -> anyhow::Result<()> {
     let shared = RUNNING.get_or_init(|| {
         Arc::new(Shared::with(Settings {
             automatic: true,
-            chosen: None,
+            ..Settings::default()
         }))
     });
     // SAFETY: the handler is a function that lives as long as the program.
@@ -280,6 +280,7 @@ fn table(reports: &[LinkReport]) -> String {
         let state = match (l.primary, l.alive) {
             (true, true) => "in use",
             (true, false) => "in use, dead",
+            (false, true) if l.limited_bps.is_some() => "slow",
             (false, true) => "ready",
             (false, false) => "dead",
         };
@@ -292,6 +293,12 @@ fn table(reports: &[LinkReport]) -> String {
             l.lost,
             l.samples
         );
+    }
+    for l in reports {
+        if let Some(bps) = l.limited_bps {
+            let speed = bps as f64 / 1e6;
+            text += &format!("{} carries only {speed:.1} Mbit/s\n", l.interface);
+        }
     }
     text
 }

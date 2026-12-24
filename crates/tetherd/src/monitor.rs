@@ -14,8 +14,8 @@ use std::thread;
 use std::time::Instant;
 
 use pivot_links::{
-    ANCHORS, Candidate, History, INTERVAL, Judge, Names, REPLY_WAIT, aims, near, primary, reached,
-    turn,
+    ANCHORS, Candidate, Flow, History, INTERVAL, Judge, Names, Pace, REPLY_WAIT, aims, near,
+    primary, reached, turn, without_slow,
 };
 pub use pivot_links::{LinkReport, Recommendation, Report, Target};
 use tracing::{debug, info, warn};
@@ -34,6 +34,7 @@ struct Link {
 pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
     let mut links: HashMap<String, Link> = HashMap::new();
     let mut judge = Judge::default();
+    let mut pace = Pace::default();
     let mut round: u16 = 0;
     let names = Arc::new(Names::default());
     let watched = shared.clone();
@@ -76,7 +77,7 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
             link.history.keep_only(&aims);
         }
 
-        let candidates = candidates(input.phone.as_deref());
+        let (candidates, flows) = candidates(input.phone.as_deref());
         links.retain(|name, link| {
             candidates
                 .iter()
@@ -113,16 +114,29 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
             })
             .collect();
         reports.sort_by(|a, b| a.interface.cmp(&b.interface));
-        let mut recommendation = if input.phone_allowed {
-            judge.decide(&reports, Instant::now())
-        } else {
-            let allowed: Vec<LinkReport> = reports
-                .iter()
-                .filter(|l| l.primary || input.phone.as_deref() != Some(l.interface.as_str()))
-                .cloned()
-                .collect();
-            judge.decide(&allowed, Instant::now())
+        let allowed = |interface: &str| {
+            input.phone_allowed
+                || input.phone.as_deref() != Some(interface)
+                || primary.as_deref() == Some(interface)
         };
+        // Someone who chooses for themselves is not helped by it, and it takes data.
+        let faster = if input.auto_switch && input.check_speed {
+            let links: Vec<(Candidate, Flow)> = candidates
+                .iter()
+                .filter(|c| allowed(&c.name))
+                .map(|c| (c.clone(), flows.get(&c.name).copied().unwrap_or_default()))
+                .collect();
+            pace.round(&links, &mut reports, Instant::now())
+        } else {
+            pace.stop();
+            None
+        };
+        let eligible: Vec<LinkReport> = without_slow(&reports)
+            .into_iter()
+            .filter(|l| allowed(&l.interface))
+            .collect();
+        let steadier = judge.decide(&eligible, Instant::now());
+        let mut recommendation = faster.map(Recommendation::faster).or(steadier);
         if input.auto_switch
             && let Some(advice) = recommendation.take()
         {
@@ -135,6 +149,7 @@ pub fn run(shared: &Arc<Shared>, helper: &helper::Shared) {
                 urgent = advice.urgent,
                 from = ?cost(&|l| l.primary),
                 to = ?cost(&|l| l.interface == advice.interface),
+                slow = ?reports.iter().find(|l| l.primary).and_then(|l| l.limited_bps),
                 "switching by itself"
             );
             shared.route_to(Some(&advice.interface));
@@ -357,14 +372,16 @@ fn checksum(bytes: &[u8]) -> u16 {
     !(sum as u16)
 }
 
-/// Built-in interfaces and the phone's, if they are up and have an address of their own.
-fn candidates(phone: Option<&str>) -> Vec<Candidate> {
+/// Built-in interfaces and the phone's, if they are up and have an address of their own, and
+/// what each interface has moved.
+fn candidates(phone: Option<&str>) -> (Vec<Candidate>, HashMap<String, Flow>) {
     let mut list = std::ptr::null_mut();
     // SAFETY: the out-pointer is live.
     if unsafe { libc::getifaddrs(&mut list) } != 0 {
-        return Vec::new();
+        return (Vec::new(), HashMap::new());
     }
     let mut found: Vec<Candidate> = Vec::new();
+    let mut flows = HashMap::new();
     let mut next = list;
     // SAFETY: the list is valid until freeifaddrs, and each entry's pointers are null or live.
     while let Some(entry) = unsafe { next.as_ref() } {
@@ -374,7 +391,23 @@ fn candidates(phone: Option<&str>) -> Vec<Candidate> {
             continue;
         }
         // SAFETY: checked for null above.
-        if i32::from(unsafe { (*entry.ifa_addr).sa_family }) != libc::AF_INET {
+        let family = i32::from(unsafe { (*entry.ifa_addr).sa_family });
+        // SAFETY: the name is a live NUL-terminated string.
+        let name = unsafe { CStr::from_ptr(entry.ifa_name) }
+            .to_string_lossy()
+            .into_owned();
+        if family == libc::AF_LINK {
+            // SAFETY: the data of an AF_LINK entry is null or a live if_data.
+            if let Some(data) = unsafe { entry.ifa_data.cast::<libc::if_data>().as_ref() } {
+                let flow = Flow {
+                    received: data.ifi_ibytes.into(),
+                    sent: data.ifi_obytes.into(),
+                };
+                flows.insert(name, flow);
+            }
+            continue;
+        }
+        if family != libc::AF_INET {
             continue;
         }
         // SAFETY: an AF_INET address is a sockaddr_in.
@@ -384,10 +417,6 @@ fn candidates(phone: Option<&str>) -> Vec<Candidate> {
                 .s_addr
         };
         let address = Ipv4Addr::from(u32::from_be(raw));
-        // SAFETY: the name is a live NUL-terminated string.
-        let name = unsafe { CStr::from_ptr(entry.ifa_name) }
-            .to_string_lossy()
-            .into_owned();
         let wanted = unit(&name).is_some() || phone == Some(name.as_str());
         if !wanted || address.is_link_local() || found.iter().any(|c| c.name == name) {
             continue;
@@ -402,7 +431,7 @@ fn candidates(phone: Option<&str>) -> Vec<Candidate> {
     }
     // SAFETY: the list came from getifaddrs and is not used again.
     unsafe { libc::freeifaddrs(list) };
-    found
+    (found, flows)
 }
 
 #[cfg(test)]
@@ -443,6 +472,6 @@ mod tests {
     /// Needs no network: nothing is sent.
     #[test]
     fn loopback_is_never_a_candidate() {
-        assert!(candidates(None).iter().all(|c| c.name != "lo0"));
+        assert!(candidates(None).0.iter().all(|c| c.name != "lo0"));
     }
 }

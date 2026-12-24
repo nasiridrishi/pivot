@@ -37,6 +37,9 @@ pub struct Settings {
     pub auto_connect: bool,
     /// Whether tetherd switches to the connection it would recommend, without being asked.
     pub auto_switch: bool,
+    /// Whether tetherd also leaves a connection that is too slow, for which it downloads a
+    /// little now and then.
+    pub check_speed: bool,
     /// The built-in interface to put ahead of the others, such as `en1`.
     pub prefer: Option<String>,
 }
@@ -47,6 +50,7 @@ impl Default for Settings {
             routing: Routing::default(),
             auto_connect: true,
             auto_switch: false,
+            check_speed: true,
             prefer: None,
         }
     }
@@ -98,6 +102,7 @@ mod tests {
             routing: Routing::Always,
             auto_connect: false,
             auto_switch: true,
+            check_speed: false,
             prefer: Some("en1".into()),
         };
         chosen.save(&path).unwrap();
@@ -107,6 +112,7 @@ mod tests {
         assert_eq!(partial.routing, Routing::Never);
         assert!(partial.auto_connect);
         assert!(!partial.auto_switch);
+        assert!(partial.check_speed);
         assert_eq!(partial.prefer, None);
         fs::write(&path, b"nonsense").unwrap();
         assert!(Settings::load(&path).is_err());

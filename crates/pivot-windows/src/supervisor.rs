@@ -7,8 +7,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use pivot_links::{
-    ANCHORS, Candidate, History, INTERVAL, Judge, LinkReport, Names, Recommendation, aims, primary,
-    reached, turn,
+    ANCHORS, Candidate, Flow, History, INTERVAL, Judge, LinkReport, Names, Pace, Recommendation,
+    aims, primary, reached, turn, without_slow,
 };
 use windows_sys::Win32::System::SystemInformation::GetTickCount64;
 
@@ -172,6 +172,10 @@ impl Shared {
                 state.woken = on;
                 self.settle(&mut state);
             }
+            Request::SetCheckSpeed(on) => {
+                state.settings.check_speed = on;
+                self.settle(&mut state);
+            }
             Request::SwitchTo(name) => {
                 let known = |name: &String| {
                     let mut all = state.connections.iter();
@@ -215,6 +219,7 @@ fn status(state: &State) -> Status {
     Status {
         version: env!("CARGO_PKG_VERSION").into(),
         automatic: state.settings.automatic,
+        check_speed: state.settings.check_speed,
         chosen: state.settings.chosen.clone(),
         connections: state.connections.clone(),
         measured: state.measured,
@@ -232,12 +237,29 @@ pub fn run(shared: &Arc<Shared>, mut tell: impl FnMut(&Status)) -> anyhow::Resul
     let quitting = shared.clone();
     let mut watch = Watch::new(move || quitting.quitting());
     let mut judge = Judge::default();
+    let mut pace = Pace::default();
     while !shared.quitting() {
         let start = Instant::now();
         let measured = watch.measure();
         let adapters = match measured {
-            Ok((adapters, reports)) => {
-                let advice = judge.decide(&reports, Instant::now());
+            Ok((adapters, mut reports)) => {
+                let checks = {
+                    let settings = &shared.lock().settings;
+                    // Someone who chooses for themselves is not helped by it, and it takes data.
+                    settings.automatic && settings.check_speed
+                };
+                let faster = if checks {
+                    let links: Vec<(Candidate, Flow)> = adapters
+                        .iter()
+                        .map(|a| (a.candidate.clone(), a.flow()))
+                        .collect();
+                    pace.round(&links, &mut reports, Instant::now())
+                } else {
+                    pace.stop();
+                    None
+                };
+                let steadier = judge.decide(&without_slow(&reports), Instant::now());
+                let advice = faster.map(Recommendation::faster).or(steadier);
                 if publish(shared, &adapters, reports, advice) {
                     judge.rest(Instant::now());
                 }

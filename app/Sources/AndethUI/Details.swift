@@ -55,7 +55,8 @@ struct DetailsCard: View {
 
     private var state: String {
         if !details.link.alive { return "Not answering" }
-        return details.link.primary ? "In use" : "Ready"
+        if details.link.primary { return "In use" }
+        return details.link.limitedBps == nil ? "Ready" : "Too slow"
     }
 
     private var lines: [(label: String, value: String)] {
@@ -73,6 +74,9 @@ struct DetailsCard: View {
                 lines.append(("All servers", "\(Advice.ms(typical))–\(Advice.ms(slow)) ms"))
             } else {
                 lines.append(("Ping", "Measuring"))
+            }
+            if let limited = link.limitedBps {
+                lines.append(("Internet speed", Format.speed(Double(limited) / 8)))
             }
         }
         if let traffic = facts.traffic {

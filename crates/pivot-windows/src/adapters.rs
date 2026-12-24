@@ -4,7 +4,7 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::ptr::null_mut;
 
-use pivot_links::Candidate;
+use pivot_links::{Candidate, Flow};
 use windows_sys::Win32::Foundation::{
     ERROR_BUFFER_OVERFLOW, ERROR_FILE_NOT_FOUND, ERROR_NO_DATA, ERROR_NOT_FOUND, NO_ERROR,
 };
@@ -34,6 +34,15 @@ pub struct Adapter {
     /// Bytes since the adapter came up.
     pub received: u64,
     pub sent: u64,
+}
+
+impl Adapter {
+    pub fn flow(&self) -> Flow {
+        Flow {
+            received: self.received,
+            sent: self.sent,
+        }
+    }
 }
 
 /// Physical adapters that are up and have an IPv4 address and a gateway.

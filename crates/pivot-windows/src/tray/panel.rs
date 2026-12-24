@@ -386,6 +386,7 @@ impl Card {
         let state = match (link.report.alive, link.report.primary) {
             (false, _) => "Not answering",
             (true, true) => "In use",
+            (true, false) if link.report.limited_bps.is_some() => "Too slow",
             (true, false) => "Ready",
         };
         let room = inner - 26. - pen.tools.width(state, Font::Text, TEXT) - 8.;
@@ -468,6 +469,9 @@ fn lines(link: &Connection, traffic: Option<Traffic>) -> Vec<(&'static str, Stri
                 lines.push(("All servers", range));
             }
             _ => lines.push(("Ping", "Measuring".into())),
+        }
+        if let Some(limited) = report.limited_bps {
+            lines.push(("Internet speed", speed(limited as f64)));
         }
     }
     if let Some(traffic) = traffic {

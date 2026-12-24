@@ -160,6 +160,7 @@ fn describe_links(report: &Report, phone: Option<&str>) -> String {
         let state = match (l.primary, l.alive) {
             (_, false) => "dead",
             (true, true) => "in use",
+            (false, true) if l.limited_bps.is_some() => "slow",
             (false, true) => "ready",
         };
         let name = if phone == Some(l.interface.as_str()) {
@@ -175,6 +176,12 @@ fn describe_links(report: &Report, phone: Option<&str>) -> String {
             l.lost,
             l.samples
         );
+    }
+    for l in &report.links {
+        if let Some(bps) = l.limited_bps {
+            let speed = bps as f64 / 1e6;
+            text += &format!("{} carries only {speed:.1} Mbit/s\n", l.interface);
+        }
     }
     if let Some(interface) = &report.preferred {
         text += &format!("{interface} is put first by Pivot\n");

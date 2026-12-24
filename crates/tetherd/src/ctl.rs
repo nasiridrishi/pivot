@@ -29,6 +29,7 @@ pub enum Request {
     SetRouting(Routing),
     SetAutoConnect(bool),
     SetAutoSwitch(bool),
+    SetCheckSpeed(bool),
     /// An interface name, or nothing to leave the choice to macOS.
     SwitchTo(Option<String>),
 }
@@ -104,6 +105,7 @@ fn answer(client: &UnixStream, shared: &Shared, on_disconnect: &impl Fn()) -> an
         Request::SetRouting(routing) => shared.choose_routing(routing),
         Request::SetAutoConnect(on) => shared.set_auto_connect(on),
         Request::SetAutoSwitch(on) => shared.set_auto_switch(on),
+        Request::SetCheckSpeed(on) => shared.set_check_speed(on),
         Request::SwitchTo(interface) => shared.switch_to(interface.as_deref()),
         Request::Disconnect => {
             shared.disconnect();
@@ -168,6 +170,10 @@ mod tests {
                 r#"{"set_auto_connect":false}"#,
             ),
             (Request::SetAutoSwitch(true), r#"{"set_auto_switch":true}"#),
+            (
+                Request::SetCheckSpeed(false),
+                r#"{"set_check_speed":false}"#,
+            ),
             (
                 Request::SwitchTo(Some("en1".into())),
                 r#"{"switch_to":"en1"}"#,

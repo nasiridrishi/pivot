@@ -84,6 +84,7 @@ pub struct Status {
 /// What the monitor needs to know before each round.
 pub struct MonitorInput {
     pub auto_switch: bool,
+    pub check_speed: bool,
     /// Whether the phone may carry default traffic at all.
     pub phone_allowed: bool,
     pub prefer: Option<String>,
@@ -236,6 +237,11 @@ impl Shared {
         self.change_settings(|s| s.auto_switch = on);
     }
 
+    pub fn set_check_speed(&self, on: bool) {
+        info!(on, "checking the speed");
+        self.change_settings(|s| s.check_speed = on);
+    }
+
     /// The user's own choice for the phone. Putting it first is a choice of connection, which
     /// ends tetherd's choosing.
     pub fn choose_routing(&self, routing: Routing) {
@@ -284,6 +290,7 @@ impl Shared {
         let settings = &inner.status.settings;
         MonitorInput {
             auto_switch: settings.auto_switch,
+            check_speed: settings.check_speed,
             phone_allowed: settings.routing != Routing::Never,
             prefer: settings.prefer.clone(),
             phone: inner.status.interface.clone(),

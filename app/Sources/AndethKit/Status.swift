@@ -13,6 +13,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public var autoConnect: Bool
     /// Whether tetherd switches to the steadiest connection by itself.
     public var autoSwitch: Bool?
+    /// Whether tetherd also leaves a connection that is too slow.
+    public var checkSpeed: Bool?
     /// The built-in interface the user put first.
     public var prefer: String?
 }
@@ -30,6 +32,8 @@ public struct LinkReport: Codable, Equatable, Sendable, Identifiable {
     /// Lower is better.
     public var costUs: UInt32?
     public var everyday: Everyday?
+    /// Bits per second, if tetherd found the connection too slow to be of use.
+    public var limitedBps: UInt64?
 
     public var id: String { interface }
 }

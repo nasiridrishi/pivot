@@ -1,6 +1,6 @@
 //! How good a connection is for what people do with it. The limits are the ones that the Mac
-//! app has in `Activity.swift`, and are Pivot's own choices. Speed is not among them because
-//! it is not measured.
+//! app has in `Activity.swift`, and are Pivot's own choices. The speed is known only of a
+//! connection that was found too slow.
 
 use pivot_links::LinkReport;
 
@@ -52,6 +52,9 @@ impl Activity {
         if !link.alive || usage.samples == 0 {
             return None;
         }
+        if link.limited_bps.is_some() && self != Self::Gaming {
+            return Some(1);
+        }
         let (slow, jitter, lost) = self.limits();
         let ms = |us: u32| f64::from(us) / 1000.;
         let percent = f64::from(usage.lost) * 100. / f64::from(usage.samples);
@@ -68,12 +71,16 @@ fn rate(value: f64, limits: Limits) -> u8 {
     5 - limits.iter().filter(|&&limit| value > limit).count() as u8
 }
 
-/// From 0 for the worst to 1 for the best, judged by the slow replies. The two ends are set
+/// From 0 for the worst to 1 for the best, judged by the slow replies unless little gets
+/// through at all. The two ends are set
 /// around the delays that links to another continent have, so that differences show.
 pub fn score(link: &LinkReport) -> Option<f64> {
     const BEST: f64 = 200_000.;
     const WORST: f64 = 700_000.;
     let slow = f64::from(link.slow_us.filter(|_| link.alive)?);
+    if link.limited_bps.is_some() {
+        return Some(0.);
+    }
     Some(((WORST - slow) / (WORST - BEST)).clamp(0., 1.))
 }
 
@@ -102,6 +109,7 @@ mod tests {
                 lost,
             }),
             recent_us: None,
+            limited_bps: None,
         }
     }
 
@@ -123,6 +131,14 @@ mod tests {
         let mut dead = link(20, 2, 0);
         dead.alive = false;
         assert!(ratings(&dead).is_empty() && score(&dead).is_none());
+    }
+
+    #[test]
+    fn a_connection_that_carries_little_is_good_only_for_games() {
+        let mut slow = link(20, 2, 0);
+        slow.limited_bps = Some(300_000);
+        assert_eq!(ratings(&slow), [1, 5, 1, 1]);
+        assert_eq!(score(&slow), Some(0.));
     }
 
     #[test]

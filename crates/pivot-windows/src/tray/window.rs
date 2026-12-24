@@ -65,6 +65,7 @@ const OPEN: usize = 1;
 const NOTIFY: usize = 2;
 const AT_SIGN_IN: usize = 3;
 const QUIT: usize = 4;
+const CHECK_SPEED: usize = 5;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -363,7 +364,7 @@ fn key(key: u16) {
 
 /// The menu blocks until it is closed, so the app must not be borrowed meanwhile.
 fn menu((x, y): (i32, i32), with_open: bool) {
-    let Some(window) = with(|app| app.window) else {
+    let Some((window, checks)) = with(|app| (app.window, app.checks_speed())) else {
         return;
     };
     let notifies = preferences::notifies();
@@ -382,6 +383,17 @@ fn menu((x, y): (i32, i32), with_open: bool) {
             MF_STRING | checked,
             NOTIFY,
             w!("Notify me about switches"),
+        );
+        let state = match checks {
+            Some(true) => MF_CHECKED,
+            Some(false) => MF_UNCHECKED,
+            None => MF_GRAYED,
+        };
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING | state,
+            CHECK_SPEED,
+            w!("Leave connections that are too slow"),
         );
         let _ = AppendMenuW(menu, MF_STRING, AT_SIGN_IN, w!("Open at sign-in…"));
         if with_open {
@@ -407,6 +419,10 @@ fn menu((x, y): (i32, i32), with_open: bool) {
             with(App::show);
         }
         NOTIFY => preferences::set_notifies(!notifies),
+        CHECK_SPEED => {
+            let on = !checks.unwrap_or(true);
+            with(|app| app.client.send(Request::SetCheckSpeed(on)));
+        }
         AT_SIGN_IN => {
             // SAFETY: the texts are static.
             unsafe {
@@ -537,6 +553,14 @@ impl App {
         self.show();
     }
 
+    /// Nothing while the service does not answer.
+    fn checks_speed(&self) -> Option<bool> {
+        match &self.service {
+            Service::Running(status) => Some(status.check_speed),
+            _ => None,
+        }
+    }
+
     fn toggle_automatic(&mut self) {
         if let Service::Running(status) = &mut self.service {
             // Shown at once. The service's answer comes right after.
@@ -660,16 +684,17 @@ impl App {
         } else {
             self.corner.y - height
         };
+        // This runs with each new status. Raising the window then would cover the open menu.
         // SAFETY: the window is open.
         let _ = unsafe {
             SetWindowPos(
                 self.window,
-                Some(HWND_TOPMOST),
+                None,
                 self.corner.x - width,
                 top,
                 width,
                 height,
-                SWP_NOACTIVATE,
+                SWP_NOACTIVATE | SWP_NOZORDER,
             )
         };
         self.redraw();
@@ -807,12 +832,12 @@ impl App {
             let y = place(row, panel.top, height, scale, info.rcWork, gap);
             let _ = SetWindowPos(
                 self.card_window,
-                Some(HWND_TOPMOST),
+                None,
                 x,
                 y,
                 width,
                 height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
             );
             let _ = InvalidateRect(Some(self.card_window), None, false);
         }

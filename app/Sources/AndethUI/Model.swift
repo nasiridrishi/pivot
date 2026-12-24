@@ -146,6 +146,10 @@ public final class Model {
         run(.setAutoSwitch(!choosesAutomatically)) {}
     }
 
+    func setCheckSpeed(_ on: Bool) {
+        run(.setCheckSpeed(on)) {}
+    }
+
     /// Whether tetherd keeps choosing the steadiest connection, and not the user.
     var choosesAutomatically: Bool {
         status?.settings.autoSwitch ?? false

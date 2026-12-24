@@ -18,6 +18,7 @@ const METRICS: &str = "ChangedMetrics";
 /// Where a service keeps its settings. Removing the service removes them.
 const SETTINGS: &str = r"SYSTEM\CurrentControlSet\Services\Pivot\Parameters";
 const AUTOMATIC: &str = "Automatic";
+const CHECK_SPEED: &str = "CheckSpeed";
 const CHOSEN: &str = "Chosen";
 
 pub fn write(saved: &[Saved]) -> io::Result<()> {
@@ -37,18 +38,31 @@ pub fn read() -> anyhow::Result<Vec<Saved>> {
     })
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub automatic: bool,
+    pub check_speed: bool,
     pub chosen: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            automatic: false,
+            check_speed: true,
+            chosen: None,
+        }
+    }
 }
 
 impl Settings {
     pub fn read() -> io::Result<Self> {
         let automatic = registry::read(SETTINGS, AUTOMATIC, Kind::Number)?;
+        let check_speed = registry::read(SETTINGS, CHECK_SPEED, Kind::Number)?;
         let chosen = registry::read(SETTINGS, CHOSEN, Kind::Binary)?;
         Ok(Self {
-            automatic: automatic.is_some_and(|n| n.iter().any(|&byte| byte != 0)),
+            automatic: automatic.is_some_and(is_on),
+            check_speed: check_speed.is_none_or(is_on),
             chosen: chosen.and_then(|name| String::from_utf8(name).ok()),
         })
     }
@@ -56,9 +70,15 @@ impl Settings {
     pub fn write(&self) -> io::Result<()> {
         let automatic = u32::from(self.automatic).to_ne_bytes();
         registry::write(SETTINGS, false, AUTOMATIC, Kind::Number, &automatic)?;
+        let check_speed = u32::from(self.check_speed).to_ne_bytes();
+        registry::write(SETTINGS, false, CHECK_SPEED, Kind::Number, &check_speed)?;
         match &self.chosen {
             Some(name) => registry::write(SETTINGS, false, CHOSEN, Kind::Binary, name.as_bytes()),
             None => registry::remove_value(SETTINGS, CHOSEN),
         }
     }
+}
+
+fn is_on(number: Vec<u8>) -> bool {
+    number.iter().any(|&byte| byte != 0)
 }

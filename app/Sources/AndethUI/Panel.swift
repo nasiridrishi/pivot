@@ -446,10 +446,11 @@ enum Advice {
     }
 
     /// How good a connection is for remote work, judged by its slow replies: full at
-    /// `best` and empty at `worst`. The two ends are this app's own choice, set around the
+    /// `best` and empty at `worst`, or when little gets through at all. The two ends are this app's own choice, set around the
     /// delays that links to another continent have, so that differences between them show.
     static func score(of link: LinkReport) -> Double? {
         guard link.alive, let slow = link.slowUs else { return nil }
+        if link.limitedBps != nil { return 0 }
         let (best, worst) = (200_000.0, 700_000.0)
         return min(max((worst - Double(slow)) / (worst - best), 0), 1)
     }

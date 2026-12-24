@@ -17,6 +17,19 @@ public struct SettingsView: View {
                     isOn: Binding(
                         get: { model.opensAtLogin }, set: { model.setOpensAtLogin($0) }))
             }
+            Section {
+                Toggle(
+                    isOn: Binding(
+                        get: { model.status?.settings.checkSpeed ?? true },
+                        set: { model.setCheckSpeed($0) })
+                ) {
+                    Text("Leave connections that are too slow")
+                    Text(
+                        "While Pivot chooses by itself. If little is getting through, it downloads "
+                            + "about 64 KB to see whether the connection is slow.")
+                }
+                .disabled(model.status == nil)
+            }
             Section("Phone") {
                 Toggle(
                     "USB tethering",

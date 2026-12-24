@@ -59,7 +59,28 @@ would recommend without being asked; the phone is left out while it is set to `n
 wand is turned off. Both put the chosen interface first: the phone through `always` above, Ethernet
 or Wi-Fi through a rank the helper holds on `en` plus a unit number, which ends with the helper's
 connection like the phone's rank.
-Speed is not measured.
+
+### Slow connections
+
+A line whose data allowance has run out can still answer pings quickly. So while Pivot chooses by
+itself, it also leaves a connection that carries too little, unless that is turned off in the
+settings.
+
+- **It watches first.** Each round reads how much the connection in use has moved, which costs
+  nothing. Anything above 4 Mbit/s shows that the line is fine.
+- **It downloads only on suspicion.** If less has moved for 20 seconds of the last 30, though
+  something was moving, it downloads 64 KB from Cloudflare's speed test, and 128 KB more if that
+  came slowly. The clock starts at the first byte, and a slow download is given up after three
+  seconds.
+- **It leaves** a line below 2 Mbit/s for one that is at least three times as fast, which takes
+  64 KB on each of the others to find out.
+- **It does not go back** to a slow line for its quick answers, unless nothing else works. The
+  line is tried with 256 KB after an hour, and then ever less often, down to every six hours.
+
+Looks that find nothing wrong get rarer, from two minutes apart to an hour. Apart from the tries of
+a slow line, an idle computer downloads nothing, and one that plays music all day about 2 MB. Cloudflare sees these downloads
+as it sees any visit to a website. A line that lets the start of each download through at full
+speed can pass for a fast one.
 
 ## Menu bar app
 
@@ -93,7 +114,8 @@ matter to a use decides its rating. A 5 needs all of these, and the steps down t
 | Video calls | 100 ms | 20 ms | 1% |
 
 These limits are Pivot's own choices. The delays are to the nearby target, and the loss is over
-the nearby and the far ones. Speed is not measured, so a steady but slow connection can rate too high for streaming.
+the nearby and the far ones. A connection that was found too slow gets a 1 for everything but
+gaming, and a red icon. Until then its speed is unknown, so it can rate too high.
 
 ## How the privileges are split
 
@@ -125,7 +147,7 @@ matches its own record, or that are the mutual peer of one that does.
   answering needs the cable replugged.
 - If both helper processes are killed at once, the pair stays until the helper starts again,
   `tether-helper cleanup` runs, or the Mac restarts.
-- Speed is not measured, only delay, jitter and loss.
+- Speed is measured only on suspicion that a connection is too slow.
 - Not tested: reboot, logout, sleep and wake, a failed install undoing itself, and the phone
   sending a media-disconnect message.
 - macOS sometimes drops the first DHCP request on a new interface. The helper checks and asks

@@ -31,6 +31,9 @@ To remove it, use the installed apps in Windows' Settings, or run
 | `pivot links` | Measures for 20 seconds without the service | No |
 | `pivot run` | Switches by itself without the service, until Ctrl+C | Yes |
 
+While the wand is on, Pivot also leaves a connection that is
+[too slow](DESIGN.md#slow-connections). The menu of the gear turns that off.
+
 Without the service `pivot switch` needs an administrator, and lasts until Windows restarts.
 
 ## How it works

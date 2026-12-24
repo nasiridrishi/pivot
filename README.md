@@ -1,7 +1,9 @@
 # Pivot
 
 A macOS menu bar app that compares your internet connections (Ethernet, Wi-Fi, a USB-tethered
-Android phone) and switches to the steadiest one, by hand or by itself.
+Android phone) and switches to the steadiest one, by hand or by itself. It also leaves a
+connection that answers quickly but carries next to nothing, such as one whose data allowance ran
+out.
 
 It also makes Android USB tethering work on a Mac, without a kernel extension.
 

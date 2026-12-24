@@ -6,6 +6,9 @@
 //! intervals, the window, the weights and the margins below are this program's own choices,
 //! not taken from any specification.
 
+mod pace;
+mod sample;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSocket};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,6 +17,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
+
+pub use pace::{Flow, Pace, without_slow};
 
 pub const INTERVAL: Duration = Duration::from_secs(2);
 /// A reply that takes longer counts as lost.
@@ -130,6 +135,9 @@ pub struct LinkReport {
     /// Like the cost, over the newest replies alone.
     #[serde(skip)]
     pub recent_us: Option<u32>,
+    /// Bits per second, if the link was found to carry too little to be of use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limited_bps: Option<u64>,
 }
 
 /// How a link does for what most people use the internet for. The user's own target is left
@@ -168,6 +176,16 @@ pub struct Recommendation {
     pub interface: String,
     /// The link in use has stopped answering.
     pub urgent: bool,
+}
+
+impl Recommendation {
+    /// To a link that carries much more than the one in use.
+    pub fn faster(interface: String) -> Self {
+        Self {
+            interface,
+            urgent: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +244,7 @@ impl Samples {
             cost_us,
             everyday: None,
             recent_us: None,
+            limited_bps: None,
         }
     }
 }
@@ -263,6 +282,7 @@ fn combine(interface: &str, primary: bool, alive: bool, parts: &[(u32, LinkRepor
             .flatten(),
         everyday: None,
         recent_us: None,
+        limited_bps: None,
     }
 }
 
@@ -539,6 +559,7 @@ impl History {
         LinkReport {
             everyday: near.first().and_then(|near| Everyday::new(near, &far)),
             recent_us: self.recent_us(reached),
+            limited_bps: None,
             ..combine(interface, primary, alive, &parts)
         }
     }
@@ -782,6 +803,7 @@ mod tests {
                 lost: 9,
             }),
             recent_us: Some(10),
+            limited_bps: None,
         };
         assert_eq!(
             serde_json::to_string(&report).unwrap(),

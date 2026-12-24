@@ -9,6 +9,9 @@ pub enum Request {
     Status,
     /// Whether to keep choosing the steadiest connection.
     SetAutomatic(bool),
+    /// Whether to also leave a connection that is too slow, for which Pivot downloads a little
+    /// now and then.
+    SetCheckSpeed(bool),
     /// A connection's name, or nothing to leave the choice to Windows.
     SwitchTo(Option<String>),
 }
@@ -69,6 +72,7 @@ pub struct Switch {
 pub struct Status {
     pub version: String,
     pub automatic: bool,
+    pub check_speed: bool,
     /// The connection that Pivot keeps first.
     pub chosen: Option<String>,
     pub connections: Vec<Connection>,
